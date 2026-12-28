@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { workersAiText } from "../src/core/providers/http";
+import { proseProblems } from "../src/core/prose";
 import { normalizeIntake } from "../src/core/schema";
+import { lengthToMetres } from "../src/core/units";
 
 describe("Workers AI response shapes", () => {
   it("reads a Cloudflare JSON Mode object", () => {
@@ -69,5 +71,17 @@ describe("intake normalization", () => {
     }) as { lines: Array<{ loadKw: number | null; maxVoltDropPct: number | null }> };
     expect(normalized.lines[0]?.loadKw).toBeNull();
     expect(normalized.lines[0]?.maxVoltDropPct).toBeNull();
+  });
+
+  it("converts stated kilometres and feet to metres in code", () => {
+    expect(lengthToMetres(0.5, "km")).toBe(500);
+    expect(lengthToMetres(130, "ft")).toBe(39.624);
+  });
+
+  it("rejects a quote note that uses the wrong unit", () => {
+    const problems = proseProblems("your order for 2.5 square meters of cable", [
+      { value: 2.5, units: ["mm2"] },
+    ]);
+    expect(problems.length).toBeGreaterThan(0);
   });
 });

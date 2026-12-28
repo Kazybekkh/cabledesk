@@ -1,5 +1,6 @@
 import { extractIntakeDeterministic } from "./intake-fallback";
 import { groundedCores, groundedLengthM, groundedPlain, groundedSize } from "./grounding";
+import { applyLengthConversion } from "./units";
 import type { IntakeResult, RfqLine } from "./types";
 
 export interface FieldDisagreement {
@@ -14,6 +15,7 @@ export interface ReconcileResult {
   disagreements: FieldDisagreement[];
   filledGaps: string[];
   droppedUngrounded: string[];
+  glossary: string[];
 }
 
 function sameValue(a: unknown, b: unknown): boolean {
@@ -74,9 +76,10 @@ export function reconcileIntake(text: string, intake: IntakeResult): ReconcileRe
     });
   }
 
+  const glossary: string[] = [];
   const lines = intake.lines.map((line, index) => {
     const parserLine = evidence.lines[index] ?? (evidence.lines.length === 1 ? evidence.lines[0] : undefined);
-    const next = { ...line };
+    const next = applyLengthConversion({ ...line });
     for (const field of CHECKED_FIELDS) {
       const modelValue = next[field];
       const parserValue = parserLine?.[field] ?? null;
@@ -99,18 +102,24 @@ export function reconcileIntake(text: string, intake: IntakeResult): ReconcileRe
         });
       }
     }
+    if (parserLine?.armoured === true && next.armoured !== true) {
+      next.armoured = true;
+      glossary.push(`Line ${index + 1} armoured set true from the explicit RFQ term SWA or armoured.`);
+    }
     return next;
   });
 
   return {
     intake: {
       ...intake,
-      customerName: intake.customerName ?? evidence.customerName,
+      customerName: evidence.customerName ?? intake.customerName,
+      contactName: intake.contactName ?? evidence.contactName,
       projectRef: intake.projectRef ?? evidence.projectRef,
       lines,
     },
-    disagreements,
+    disagreements: disagreements.filter((item) => !(item.field === "armoured" && glossary.length > 0)),
     filledGaps,
     droppedUngrounded,
+    glossary,
   };
 }

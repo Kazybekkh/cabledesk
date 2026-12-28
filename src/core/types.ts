@@ -1,3 +1,4 @@
+export type LengthUnit = "m" | "km" | "ft";
 export type Conductor = "copper" | "aluminium";
 export type Insulation = "PVC" | "XLPE" | "LSZH";
 export type Installation = "clipped" | "tray" | "duct";
@@ -39,6 +40,8 @@ export interface RfqLine {
   description: string;
   cores: number | null;
   crossSectionMm2: number | null;
+  statedLength: number | null;
+  lengthUnit: LengthUnit | null;
   lengthM: number | null;
   voltageV: number | null;
   phases: Phases | null;
@@ -55,6 +58,7 @@ export interface RfqLine {
 
 export interface IntakeResult {
   customerName: string | null;
+  contactName: string | null;
   projectRef: string | null;
   lines: RfqLine[];
   notes: string | null;
@@ -181,6 +185,7 @@ export interface Quote {
   quoteNumber: string;
   manufacturer: string;
   customerName: string | null;
+  contactName: string | null;
   projectRef: string | null;
   engineering: EngineeringLine[];
   costing: CostingResult;

@@ -1,9 +1,12 @@
 import { z } from "zod";
+import { applyLengthConversion, normalizeLengthUnit } from "./units";
 
 export const rfqLineSchema = z.object({
   description: z.string().min(1).max(400),
   cores: z.number().int().min(1).max(5).nullable(),
   crossSectionMm2: z.number().positive().max(400).nullable(),
+  statedLength: z.number().positive().max(20000).nullable(),
+  lengthUnit: z.enum(["m", "km", "ft"]).nullable(),
   lengthM: z.number().positive().max(20000).nullable(),
   voltageV: z.number().positive().max(36000).nullable(),
   phases: z.union([z.literal(1), z.literal(3)]).nullable(),
@@ -20,6 +23,7 @@ export const rfqLineSchema = z.object({
 
 export const intakeSchema = z.object({
   customerName: z.string().max(120).nullable(),
+  contactName: z.string().max(120).nullable(),
   projectRef: z.string().max(80).nullable(),
   lines: z.array(rfqLineSchema).min(1).max(8),
   notes: z.string().max(500).nullable(),
@@ -28,7 +32,8 @@ export const intakeSchema = z.object({
 });
 
 export const narrativeSchema = z.object({
-  narrative: z.string().min(20).max(1200),
+  tone: z.enum(["plain", "formal"]),
+  closing: z.string().min(8).max(240),
 });
 
 export const planSchema = z.object({
@@ -96,8 +101,11 @@ export const engineeringDecisionJsonSchema = {
 export const narrativeJsonSchema = {
   type: "object",
   additionalProperties: false,
-  required: ["narrative"],
-  properties: { narrative: { type: "string" } },
+  required: ["tone", "closing"],
+  properties: {
+    tone: { type: "string", enum: ["plain", "formal"] },
+    closing: { type: "string" },
+  },
 } as const;
 
 export type IntakeParsed = z.infer<typeof intakeSchema>;
@@ -105,9 +113,10 @@ export type IntakeParsed = z.infer<typeof intakeSchema>;
 export const intakeJsonSchema = {
   type: "object",
   additionalProperties: false,
-  required: ["customerName", "projectRef", "lines", "notes", "ambiguities", "injectionSuspected"],
+  required: ["customerName", "contactName", "projectRef", "lines", "notes", "ambiguities", "injectionSuspected"],
   properties: {
     customerName: { type: ["string", "null"] },
+    contactName: { type: ["string", "null"] },
     projectRef: { type: ["string", "null"] },
     notes: { type: ["string", "null"] },
     injectionSuspected: { type: "boolean" },
@@ -122,6 +131,8 @@ export const intakeJsonSchema = {
           "description",
           "cores",
           "crossSectionMm2",
+          "statedLength",
+          "lengthUnit",
           "lengthM",
           "voltageV",
           "phases",
@@ -139,6 +150,8 @@ export const intakeJsonSchema = {
           description: { type: "string" },
           cores: { type: ["number", "null"] },
           crossSectionMm2: { type: ["number", "null"] },
+          statedLength: { type: ["number", "null"] },
+          lengthUnit: { type: ["string", "null"] },
           lengthM: { type: ["number", "null"] },
           voltageV: { type: ["number", "null"] },
           phases: { type: ["number", "null"] },
@@ -203,11 +216,15 @@ export function normalizeIntake(value: unknown): unknown {
     const conductor = typeof item.conductor === "string" ? item.conductor.toLowerCase() : null;
     const insulation = typeof item.insulation === "string" ? item.insulation.toUpperCase() : null;
     const installation = typeof item.installation === "string" ? item.installation.toLowerCase() : null;
-    return {
+    const statedLength = positiveOrNull(asNumber(item.statedLength));
+    const lengthUnit = normalizeLengthUnit(item.lengthUnit);
+    return applyLengthConversion({
       description: typeof item.description === "string" && item.description.trim() ? item.description : "Cable line",
       cores: cores != null && cores >= 1 && cores <= 5 ? cores : null,
       crossSectionMm2: positiveOrNull(asNumber(item.crossSectionMm2)),
-      lengthM: positiveOrNull(asNumber(item.lengthM)),
+      statedLength,
+      lengthUnit,
+      lengthM: statedLength != null && lengthUnit != null ? null : positiveOrNull(asNumber(item.lengthM)),
       voltageV: positiveOrNull(asNumber(item.voltageV)),
       phases: phasesRaw === 1 || phasesRaw === 3 ? phasesRaw : null,
       loadKw,
@@ -222,10 +239,11 @@ export function normalizeIntake(value: unknown): unknown {
         const value = asNumber(item.maxVoltDropPct);
         return value != null && value > 0 ? value : null;
       })(),
-    };
+    });
   });
   return {
     customerName: typeof raw.customerName === "string" ? raw.customerName : null,
+    contactName: typeof raw.contactName === "string" ? raw.contactName : null,
     projectRef: typeof raw.projectRef === "string" ? raw.projectRef : null,
     lines,
     notes: typeof raw.notes === "string" ? raw.notes : null,

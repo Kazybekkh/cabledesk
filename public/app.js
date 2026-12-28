@@ -82,7 +82,7 @@ function renderQuote(run) {
     : "";
   $("quoteBody").innerHTML = `
     <p>${quote.narrative}</p>
-    <p><strong>${quote.customerName || "Customer not named"}</strong> · ${quote.projectRef || "No project ref"} · lead time ${quote.schedule.leadTimeDays} days · promise ${quote.schedule.promiseDate}</p>
+    <p><strong>${quote.customerName || "Customer not named"}</strong>${quote.contactName ? ` · ${quote.contactName}` : ""} · ${quote.projectRef || "No project ref"} · lead time ${quote.schedule.leadTimeDays} days · promise ${quote.schedule.promiseDate}</p>
     <table class="lines"><thead><tr><th>SKU</th><th>Item</th><th>Qty</th><th>Unit</th><th>Total</th></tr></thead><tbody>${lines}</tbody></table>
     <p>Material ${money(quote.costing.materialGbp)} · conversion ${money(quote.costing.conversionGbp)} · margin ${money(quote.costing.marginGbp)} · <strong>Total ${money(quote.costing.totalGbp)}</strong></p>
     <h3>Engineering checks</h3>

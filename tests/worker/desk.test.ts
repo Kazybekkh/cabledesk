@@ -18,8 +18,8 @@ function mockAi() {
       const candidate = payload.candidates?.find((item) => item.feasible);
       return { response: { choices: [{ lineIndex: 0, candidateId: candidate?.id ?? "0:copper:2.5", explanation: "Selected the feasible copper design produced by the sizing tools." }] } };
     }
-    if (required.includes("narrative")) {
-      return { response: { narrative: "Checked quote total is included after the tools finish. The commercial note uses only supplied figures and stays above twenty characters." } };
+    if (required.includes("closing")) {
+      return { response: { tone: "formal", closing: "Please review the construction before release." } };
     }
     return {
       response: {

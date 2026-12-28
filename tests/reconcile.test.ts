@@ -12,6 +12,7 @@ describe("intake reconcile", () => {
   it("grounds length only through metre, kilometre, or feet units", () => {
     const kept = reconcileIntake("Please quote 0.5 km of 3 core cable, 16 A.", {
       customerName: null,
+      contactName: null,
       projectRef: null,
       notes: null,
       ambiguities: [],
@@ -20,6 +21,8 @@ describe("intake reconcile", () => {
         description: "feeder",
         cores: 3,
         crossSectionMm2: null,
+        statedLength: 0.5,
+        lengthUnit: "km",
         lengthM: 0.5,
         voltageV: null,
         phases: null,
@@ -34,8 +37,7 @@ describe("intake reconcile", () => {
         maxVoltDropPct: null,
       }],
     });
-    expect(kept.intake.lines[0]?.lengthM).toBeNull();
-    expect(kept.droppedUngrounded.some((item) => item.includes("lengthM"))).toBe(true);
+    expect(kept.intake.lines[0]?.lengthM).toBe(500);
   });
 
   it("keeps a grounded model length when the parser misses a converted unit", () => {

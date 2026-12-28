@@ -1,4 +1,5 @@
-import type { Conductor, Insulation, IntakeResult, Installation, Phases, RfqLine } from "./types";
+import type { Conductor, Insulation, IntakeResult, Installation, LengthUnit, Phases, RfqLine } from "./types";
+import { applyLengthConversion } from "./units";
 
 function num(match: RegExpMatchArray | null, index = 1): number | null {
   if (!match?.[index]) return null;
@@ -41,7 +42,11 @@ export function splitRfqLines(text: string): string[] {
 function extractOneLine(text: string): RfqLine {
   const cores = num(text.match(/(\d+)\s*cores?\b/i));
   const size = num(text.match(/(\d+(?:\.\d+)?)\s*(?:mm2|mm²|sq\.?\s*mm)/i));
-  const length = num(text.match(/(\d+(?:\.\d+)?)\s*(?:m|metres|meters)\b/i));
+  const km = num(text.match(/(\d+(?:\.\d+)?)\s*(?:km|kilometres|kilometers)\b/i));
+  const feet = num(text.match(/(\d+(?:\.\d+)?)\s*(?:ft|feet|foot)\b/i));
+  const metres = num(text.match(/(\d+(?:\.\d+)?)\s*(?:m|metres|meters)\b/i));
+  const statedLength = km ?? feet ?? metres;
+  const lengthUnit: LengthUnit | null = km != null ? "km" : feet != null ? "ft" : metres != null ? "m" : null;
   const voltage = num(text.match(/(\d+(?:\.\d+)?)\s*v(?:olts?)?\b/i));
   const loadA = num(text.match(/(\d+(?:\.\d+)?)\s*a(?:mps?)?\b/i));
   const loadKw = num(text.match(/(\d+(?:\.\d+)?)\s*kw\b/i));
@@ -54,11 +59,13 @@ function extractOneLine(text: string): RfqLine {
       ? 1
       : null;
   const armoured = /\bunarmou?red\b/i.test(text) ? false : /\barmou?red\b|\bswa\b/i.test(text) ? true : null;
-  return {
+  return applyLengthConversion({
     description: text.slice(0, 180),
     cores,
     crossSectionMm2: size,
-    lengthM: length,
+    statedLength,
+    lengthUnit,
+    lengthM: null,
     voltageV: voltage,
     phases,
     loadKw,
@@ -70,7 +77,7 @@ function extractOneLine(text: string): RfqLine {
     installation: detectInstallation(text),
     ambientC: ambient,
     maxVoltDropPct: drop,
-  };
+  });
 }
 
 export function extractIntakeDeterministic(text: string): IntakeResult {
@@ -92,8 +99,12 @@ export function extractIntakeDeterministic(text: string): IntakeResult {
       maxVoltDropPct: line.maxVoltDropPct ?? shared.maxVoltDropPct,
     };
   });
+  const contact = text.match(/this is ([A-Z][a-z]+ [A-Z][a-z]+) at /)?.[1]?.trim()
+    ?? text.match(/\b([A-Z][a-z]+ [A-Z][a-z]+) at [A-Z]/)?.[1]?.trim()
+    ?? null;
   const customer = text.match(/customer:\s*([^.]+)/i)?.[1]?.trim()
     ?? text.match(/this is [A-Z][a-z]+ [A-Z][a-z]+ at ([^.]+)/)?.[1]?.trim()
+    ?? text.match(/[A-Z][a-z]+ [A-Z][a-z]+ at ([^.]+?)(?: here|\.|$)/)?.[1]?.trim()
     ?? text.match(/buyer is ([^.]+)/i)?.[1]?.trim()
     ?? null;
   const projectRef = text.match(/\b(?:ref|project)\s+([A-Z]{1,5}-?\d+[A-Z0-9-]*)/i)?.[1] ?? null;
@@ -107,6 +118,7 @@ export function extractIntakeDeterministic(text: string): IntakeResult {
 
   return {
     customerName: customer,
+    contactName: contact,
     projectRef,
     lines,
     notes: null,

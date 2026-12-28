@@ -9,6 +9,8 @@ const lighting: RfqLine = {
   description: "lighting",
   cores: 3,
   crossSectionMm2: 2.5,
+  statedLength: 180,
+  lengthUnit: "m",
   lengthM: 180,
   voltageV: 230,
   phases: 1,
@@ -79,6 +81,7 @@ describe("costing, scheduling, and audit", () => {
     const audit = auditQuote({
       intake: {
         customerName: "North Pier",
+        contactName: null,
         projectRef: "NP-441",
         lines: [lighting],
         notes: null,
@@ -102,6 +105,7 @@ describe("costing, scheduling, and audit", () => {
     const audit = auditQuote({
       intake: {
         customerName: null,
+        contactName: null,
         projectRef: null,
         lines: [lighting],
         notes: null,

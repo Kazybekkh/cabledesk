@@ -105,10 +105,9 @@ export class TestProvider implements LlmProvider {
     }
 
     if (request.schemaName === "narrative" || request.schemaName === "commercial") {
-      const payload = request.messages.at(-1)?.content ?? "";
-      const total = payload.match(/"totalGbp":\s*([0-9.]+)/)?.[1] ?? "";
       return this.reply(started, {
-        narrative: `Harbour & Vale Cable Works can supply this construction. The checked total is ${total} GBP. Figures were calculated by deterministic tools and rechecked by the auditor.`,
+        tone: "formal",
+        closing: "Please review the construction before release.",
       });
     }
 

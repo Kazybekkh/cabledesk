@@ -20,6 +20,7 @@ import {
   planSchema,
 } from "./schema";
 import { STANDARDS_NOTE } from "./standards";
+import { commercialTemplate, engineeringTemplate, proseProblems, type AllowedFigure } from "./prose";
 import { auditQuote } from "./tools/audit";
 import { buildCandidates } from "./tools/candidates";
 import { costEngineering } from "./tools/costing";
@@ -54,7 +55,7 @@ export interface OrchestratorOptions {
   onUpdate?: (state: RunState) => Promise<void> | void;
 }
 
-const INTAKE_SYSTEM = `Extract cable RFQ fields as JSON. Use null, not 0, when unstated. Do not invent length, cores, load, or size. Convert km to metres and feet to metres. "three-core" means cores 3. "4x16" means cores 4 and 16 mm2. One object per cable line.`;
+const INTAKE_SYSTEM = `Extract cable RFQ fields as JSON. Use null, not 0, when unstated. Do not invent values. Record statedLength and lengthUnit as written: m, km, or ft. Do not convert units. customerName is the company. contactName is the person. "three-core" means cores 3. "4x16" means cores 4 and 16 mm2. One object per cable line.`;
 
 function todayUtc(now: number): string {
   return new Date(now).toISOString().slice(0, 10);
@@ -381,11 +382,12 @@ export class Orchestrator {
       const reconciled = reconcileIntake(state.rfqText, parsed);
       state.intake = reconciled.intake;
       state.disagreements = reconciled.disagreements;
-      if (reconciled.disagreements.length || reconciled.droppedUngrounded.length || reconciled.filledGaps.length) {
+      if (reconciled.disagreements.length || reconciled.droppedUngrounded.length || reconciled.filledGaps.length || reconciled.glossary.length) {
         await this.record(state, "agent", "intake", "Intake recorded parser checks without overwriting the model", "info", {
           disagreements: reconciled.disagreements,
           filledGaps: reconciled.filledGaps,
           droppedUngrounded: reconciled.droppedUngrounded,
+          glossary: reconciled.glossary,
         });
       }
     } catch (error) {
@@ -481,7 +483,7 @@ export class Orchestrator {
         "engineering",
         engineeringDecisionJsonSchema as unknown as Record<string, unknown>,
         [
-          { role: "system", content: "Choose one feasible candidate per line. Prefer the requested conductor when it is feasible. Cite only the supplied ampacity, voltage drop, and estimatedMaterialGbp. Do not claim one conductor is cheaper unless its estimatedMaterialGbp is lower. Return JSON only." },
+          { role: "system", content: "Choose one feasible candidate per line. Prefer the requested conductor when it is feasible. Explain the choice without numbers or units. Code will add the tool figures. Return JSON only." },
           { role: "user", content: JSON.stringify({ candidates, requested: state.intake.lines }) },
         ],
         (value) => engineeringDecisionSchema.parse(value),
@@ -500,13 +502,67 @@ export class Orchestrator {
       };
     }
 
+    const explanationFailed = () => state.decision?.choices.some((choice) => {
+      const chosen = candidates.find((item) => item.id === choice.candidateId && item.feasible);
+      if (!chosen) return false;
+      const allowed = [
+        { value: chosen.crossSectionMm2, units: ["mm2"] },
+        { value: chosen.ampacityA, units: ["a"] },
+        { value: chosen.voltDropPct, units: ["%"] },
+        { value: chosen.estimatedMaterialGbp, units: ["gbp"] },
+      ];
+      return proseProblems(choice.explanation, allowed).length > 0 || /\d/.test(choice.explanation);
+    }) ?? false;
+
+    if (explanationFailed()) {
+      await this.record(state, "retry", "engineering", "Engineering explanation failed the figure check", "retry", {});
+      try {
+        state.decision = await this.callModel(
+          state,
+          "engineering",
+          "engineering",
+          engineeringDecisionJsonSchema as unknown as Record<string, unknown>,
+          [
+            { role: "system", content: "Choose one feasible candidate per line. Explain the choice without numbers or units. Code will add the tool figures. Return JSON only." },
+            { role: "user", content: JSON.stringify({ candidates, requested: state.intake.lines }) },
+          ],
+          (value) => engineeringDecisionSchema.parse(value),
+        );
+      } catch {
+        // The template below replaces any remaining prose.
+      }
+    }
+
     for (const choice of state.decision.choices) {
       const chosen = candidates.find((item) => item.id === choice.candidateId && item.feasible);
-      const cheapest = candidates
-        .filter((item) => item.lineIndex === choice.lineIndex && item.feasible)
-        .sort((a, b) => a.estimatedMaterialGbp - b.estimatedMaterialGbp)[0];
-      if (chosen && cheapest && /cheap|lower material cost|less expensive/i.test(choice.explanation) && chosen.estimatedMaterialGbp > cheapest.estimatedMaterialGbp + 0.001) {
-        choice.explanation = `Selected ${chosen.conductor} ${chosen.crossSectionMm2} mm2 because it is a feasible tool-produced design. Tool figures: ampacity ${chosen.ampacityA} A, voltage drop ${chosen.voltDropPct}%, material ${chosen.estimatedMaterialGbp} GBP.`;
+      if (!chosen) continue;
+      const unitPriceGbp = chosen.estimatedMaterialGbp / Math.max(state.intake.lines[choice.lineIndex]?.lengthM ?? 1, 1);
+      const allowed = [
+        { value: chosen.crossSectionMm2, units: ["mm2"] },
+        { value: chosen.ampacityA, units: ["a"] },
+        { value: chosen.voltDropPct, units: ["%"] },
+        { value: chosen.estimatedMaterialGbp, units: ["gbp"] },
+      ];
+      const problems = proseProblems(choice.explanation, allowed);
+      if (problems.length > 0 || /\d/.test(choice.explanation)) {
+        choice.explanation = engineeringTemplate({
+          conductor: chosen.conductor,
+          sizeMm2: chosen.crossSectionMm2,
+          unitPriceGbp,
+          ampacityA: chosen.ampacityA,
+          voltDropPct: chosen.voltDropPct,
+        });
+        await this.record(state, "fallback", "engineering", "Engineering used a template explanation with audited figures", "info", {
+          candidateId: chosen.id,
+        });
+      } else {
+        choice.explanation = `${choice.explanation} ${engineeringTemplate({
+          conductor: chosen.conductor,
+          sizeMm2: chosen.crossSectionMm2,
+          unitPriceGbp,
+          ampacityA: chosen.ampacityA,
+          voltDropPct: chosen.voltDropPct,
+        })}`;
       }
     }
 
@@ -571,35 +627,72 @@ export class Orchestrator {
     state.costing = { ...state.costing, totalGbp: 1 };
   }
 
+  private commercialFigures(state: RunState): AllowedFigure[] {
+    const figures: AllowedFigure[] = [];
+    if (state.costing) {
+      figures.push({ value: state.costing.totalGbp, units: ["gbp"] });
+      for (const line of state.costing.lines) {
+        figures.push({ value: line.quantityM, units: ["m"] });
+        figures.push({ value: line.unitPriceGbp, units: ["gbp/m", "gbp"] });
+        figures.push({ value: line.lineTotalGbp, units: ["gbp"] });
+      }
+    }
+    if (state.schedule) figures.push({ value: state.schedule.leadTimeDays, units: ["days"] });
+    for (const line of state.engineering ?? []) {
+      figures.push({ value: line.selectedCrossSectionMm2, units: ["mm2"] });
+      figures.push({ value: line.lengthM, units: ["m"] });
+      figures.push({ value: line.ampacityA, units: ["a"] });
+      figures.push({ value: line.voltDropPct, units: ["%"] });
+    }
+    return figures;
+  }
+
   private async commercial(state: RunState): Promise<void> {
     if (!state.costing || !state.schedule || !state.engineering) return;
     await this.record(state, "agent", "commercial", "Commercial agent is writing the quote note", "start", {});
-    try {
-      const written = await this.callModel(
-        state,
-        "commercial",
-        "commercial",
-        narrativeJsonSchema as unknown as Record<string, unknown>,
-        [
-          { role: "system", content: "Write a short customer-facing quote note. Use only the supplied total, sizes, and lead time. Do not mention prior quotes, parsers, or internal checks. Return JSON only." },
-          { role: "user", content: JSON.stringify({
-            totalGbp: state.costing.totalGbp,
-            leadTimeDays: state.schedule.leadTimeDays,
-            lines: state.engineering.map((line) => ({ size: line.selectedCrossSectionMm2, lengthM: line.lengthM, sku: line.sku })),
-          }) },
-        ],
-        (value) => narrativeSchema.parse(value),
-      );
-      const totalText = state.costing.totalGbp.toFixed(2);
-      const mentionsTotal = written.narrative.includes(String(state.costing.totalGbp)) || written.narrative.includes(totalText);
-      const mentionsMemory = /prior quote|earlier quote|returning customer/i.test(written.narrative);
-      state.commercialNote = mentionsTotal && !mentionsMemory ? written.narrative : null;
-      if (!state.commercialNote) {
-        await this.record(state, "fallback", "commercial", "Commercial note was not suitable for the customer", "info", {});
+    const template = commercialTemplate({
+      lines: state.engineering.map((line) => ({ lengthM: line.lengthM, sizeMm2: line.selectedCrossSectionMm2, sku: line.sku })),
+      totalGbp: state.costing.totalGbp,
+      leadTimeDays: state.schedule.leadTimeDays,
+    });
+    let note: string | null = null;
+    for (let attempt = 1; attempt <= 2; attempt += 1) {
+      try {
+        const written = await this.callModel(
+          state,
+          "commercial",
+          "commercial",
+          narrativeJsonSchema as unknown as Record<string, unknown>,
+          [
+            { role: "system", content: "Choose a customer-facing tone and a short closing. Do not include numbers, units, prices, or prior quotes. Code will insert the audited figures. Return JSON only." },
+            { role: "user", content: JSON.stringify({ customerName: state.intake?.customerName ?? null }) },
+          ],
+          (value) => narrativeSchema.parse(value),
+        );
+        const closingProblems = proseProblems(written.closing, this.commercialFigures(state));
+        if (closingProblems.length > 0 || /\d/.test(written.closing) || /prior quote|earlier quote/i.test(written.closing)) {
+          await this.record(state, "retry", "commercial", "Commercial prose failed the figure check", "retry", { attempt, problems: closingProblems });
+          continue;
+        }
+        const candidate = `${template} ${written.closing}`;
+        const problems = proseProblems(candidate, this.commercialFigures(state));
+        if (problems.length === 0) {
+          note = candidate;
+          break;
+        }
+        await this.record(state, "retry", "commercial", "Commercial prose failed the figure check", "retry", { attempt, problems });
+      } catch (error) {
+        await this.record(state, "retry", "commercial", "Commercial prose failed the figure check", "retry", {
+          attempt,
+          error: error instanceof Error ? error.message.slice(0, 180) : "commercial call failed",
+        });
       }
-    } catch {
-      await this.record(state, "fallback", "commercial", "Commercial agent used the deterministic note", "info", {});
     }
+    if (!note) {
+      note = template;
+      await this.record(state, "fallback", "commercial", "Commercial used a template note with audited figures", "info", {});
+    }
+    state.commercialNote = note;
     await this.record(state, "agent", "commercial", "Commercial review finished", "ok", {
       priorQuotes: state.memory?.priorQuotes.length ?? 0,
     });
@@ -677,6 +770,7 @@ export class Orchestrator {
         quoteNumber: `HV-${state.id.slice(-8).toUpperCase()}`,
         manufacturer: MANUFACTURER.name,
         customerName: state.intake.customerName,
+        contactName: state.intake.contactName,
         projectRef: state.intake.projectRef,
         engineering: state.engineering,
         costing: state.costing,

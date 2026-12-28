@@ -162,12 +162,12 @@ CABLEDESK_EVAL_URL=https://your-worker.example npm run eval
 
 CI runs only the deterministic smoke test. The scored benchmark includes messy RFQs and does not have to pass every case. The harness reports raw model field accuracy, regex-only baseline accuracy, and final system field accuracy side by side. Sizing accuracy requires the independently expected size, not any larger size. The Reliability view reads `eval/results.json`. Report only the provider that actually produced a given result file.
 
-The language model is the primary extractor. The regex parser may fill a gap or record a disagreement. It does not silently overwrite a grounded model value.
+The language model is the primary extractor. It records the stated length and unit, and code converts that length to metres. The regex parser may fill a gap or record a disagreement. Explicit terms such as SWA are resolved by a glossary and logged in the trace. Customer-facing notes and engineering explanations are checked against the audited figures. If that prose check fails, the desk retries once and then uses a template with the audited figures and units.
 
 Measured on this repository:
 
-- Deterministic test provider `cabledesk-fixture-v1`: 33/38 cases passed. Raw field accuracy 90.1%, regex baseline 90.1%, final field accuracy 90.1%, sizing accuracy 75%. This provider is the regex extractor, not a language model. See `eval/results-test.json`.
-- Local llama.cpp with Qwen2.5-1.5B-Instruct: 35/38 cases passed, median latency 20559 ms. Raw LLM field accuracy 88.1%, regex baseline 90.1%, final field accuracy 98.0%, sizing accuracy 87.5%, fallback rate 0%, 5/5 fault cases recovered or corrected. The misses were `long-run`, `messy-km`, and `messy-feet`. See `eval/results.json`.
+- Deterministic test provider `cabledesk-fixture-v1`: 33/38 cases passed. Raw field accuracy 91.1%, regex baseline 91.1%, final field accuracy 91.1%, sizing accuracy 75%. This provider is the regex extractor, not a language model. See `eval/results-test.json`.
+- Local llama.cpp with Qwen2.5-1.5B-Instruct: 37/38 cases passed, median latency 26792 ms. Raw LLM field accuracy 91.1%, regex baseline 91.1%, final field accuracy 100%, sizing accuracy 87.5%, fallback rate 0%, 5/5 fault cases recovered or corrected. The miss was `messy-reordered`, which selected 16 mm2 where the independent sizing check expected 2.5 mm2. See `eval/results.json`.
 
 Workers AI was not called for these measurements because this prototype was not deployed. After a deployment, `CABLEDESK_EVAL_URL` can score that Worker.
 

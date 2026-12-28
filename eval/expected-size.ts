@@ -5,6 +5,8 @@ function line(partial: Partial<RfqLine> & Pick<RfqLine, "cores" | "lengthM" | "v
   return {
     description: "eval",
     crossSectionMm2: null,
+    statedLength: partial.lengthM,
+    lengthUnit: "m",
     loadKw: null,
     loadA: null,
     powerFactor: null,

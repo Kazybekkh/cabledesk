@@ -4,32 +4,32 @@
 
 ## Inspiration
 
-I am a Computer Science student at the University of Exeter, and I have worked in my family's electric cable manufacturing business. I have watched RFQs arrive as rushed emails: a length here, a motor rating there, sometimes a size that will not survive a voltage-drop check. Small works often quote from memory and a spreadsheet. That is slow, and a wrong cross-section is expensive. I wanted a desk that could read the messy request, do the engineering properly, and still stop when a person needs to look.
+I study Computer Science at the University of Exeter and have worked at my family's cable manufacturing business. I built CableDesk as a quoting desk for small and mid-sized cable works, where a request often arrives as unstructured text and the quote still has to be engineered, priced, and checked.
 
 ## What it does
 
-CableDesk takes a pasted RFQ or a sample request and runs a team of agents. Intake extracts cores, size, length, voltage, load, insulation, and installation. Engineering sizes the conductor with deterministic tools for ampacity and voltage drop. Costing prices a synthetic bill of materials. Scheduling estimates lead time from stock and extrusion rates. An independent auditor recomputes every number and can send work back. If the request is ambiguous, out of spec, high value, or tries to jailbreak the desk, the quote waits for human approval.
+CableDesk takes a pasted RFQ or a sample request and runs a team of agents. A planner decides whether the request can be quoted and whether copper and aluminium designs should be compared. Intake extracts the specification, including multi-line requests. A critic checks that extraction against the original text and can send the work back. Engineering asks deterministic tools for candidate designs, then chooses among those candidates and explains the trade-off. Costing and scheduling run in parallel. A commercial agent writes the quote note from the checked figures and can recall a returning customer's earlier quotes in the same browser session. An independent auditor checks sums, margin bounds, physical limits, and whether extracted numbers appear in the source text. If a figure is tampered with, the auditor catches it and corrects the quote. Ambiguous, injected, upsized, high-value, or degraded runs wait for a person.
 
-The web app shows the RFQ input, a live agent trace, the quote with line items and checks, approval controls, run history, and a reliability view. There is also a way to inject a tool failure, malformed model output, or a rate limit and watch the desk recover.
+The web app shows the RFQ input, a visual agent pipeline, a live trace with readable step names, the quote, approval controls, session-scoped history, and a reliability view.
 
 ## How I built it
 
-I built a shared TypeScript orchestrator that runs locally in Node and, when deployed, inside Cloudflare Durable Objects. The Worker stays thin because the free plan has a tight CPU limit on ordinary HTTP requests. Each run is durable, traced, and budgeted. The LLM is pluggable: Workers AI for Cloudflare, llama.cpp with Qwen2.5-1.5B-Instruct for local work, and optional Hugging Face or OpenAI-compatible endpoints. Tests use a clearly labeled deterministic provider, never presented as a real model.
+I built a shared TypeScript orchestrator that runs locally in Node and, when deployed, inside Cloudflare Durable Objects. The Worker stays thin because the free plan has a tight CPU limit on ordinary HTTP requests. Each run is durable, traced, and budgeted. The LLM is pluggable. Local development uses llama.cpp with Qwen2.5-1.5B-Instruct. The Cloudflare config uses `@cf/meta/llama-3.3-70b-instruct-fp8-fast`, with `@cf/openai/gpt-oss-20b` as fallback. Current Cloudflare model pages list both of those models. The older `@cf/meta/llama-3.1-8b-instruct` and `@cf/meta/llama-3.2-3b-instruct` pages say those models are deprecated or removed. The JSON Mode documentation lists Llama 3.3 70B as a schema-capable model. The gpt-oss-20b model page exposes `response_format`, and the Worker falls back to JSON object mode if schema mode fails. Tests use a clearly labeled deterministic provider, never presented as a real model.
 
-Engineering and pricing math never come from the model. The model extracts fields and may write a short commercial note. Ampacity, voltage drop, catalog price, and lead time come from code. The auditor calls those same tools again.
+Engineering and pricing math never come from the model. Ampacity, voltage drop, catalog price, and lead time come from code. The auditor does not trust the earlier agents. It recomputes physical checks from its own formulas and checks commercial invariants separately.
 
 ## Challenges
 
-The hard part was keeping the language model useful without letting it invent a quote. Small local models sometimes return almost-correct JSON, so I added schema validation, coercion, retries, and a deterministic extractor fallback. Another challenge was designing for Cloudflare free-tier limits: Durable Objects hold the run, and the Worker only routes. I also had to keep the demo honest. The manufacturer is fictional, the catalog is synthetic, and the engineering tables are labeled approximations of IEC and BS methods.
+Small models sometimes return almost-correct JSON, including a zero where a value was simply not stated. I tightened normalization so those replies can pass on the first attempt, and I kept a deterministic extractor as a labeled fallback. Another challenge was the free-tier Workers AI budget. A public demo therefore has a daily run cap and falls back to the deterministic path when that cap is reached. I also scoped history and approvals to a browser session so visitors cannot open each other's runs.
 
 ## Accomplishments
 
-I have a working desk that can quote a clear lighting request, upsize a long run, escalate an incomplete note, refuse to be priced at 1 GBP by an injection attempt, and recover from injected tool and model faults. The trace makes each step inspectable. The evaluation harness records measured pass rates for a labeled set of synthetic RFQs and fault cases.
+The desk can quote a clear lighting request, compare designs, handle a multi-line RFQ, upsize a long run, escalate an incomplete note, refuse a price override hidden in an injection attempt, recover from tool and model faults, and correct a tampered total. The evaluation harness records measured extraction accuracy, sizing accuracy, fallback rate, and fault recovery for the provider that actually ran.
 
 ## What I learned
 
-I learned that a useful agent system is mostly contracts: schemas, tool boundaries, budgets, and an auditor that does not trust the previous step. I also learned that a factory workflow needs a human gate. Autonomy is valuable when it prepares a quote. It is dangerous when it silently releases one.
+A useful agent system needs decisions, not only extraction. Those decisions still have to sit behind schemas, tool boundaries, budgets, and an auditor that checks invariants instead of repeating the same function call. A factory workflow also needs a human gate before a quote is released.
 
 ## What's next
 
-Next I would add multi-line RFQs from real spreadsheet paste, a proper customer PDF quote, and calibration of the demo tables against a manufacturer's own certified data under their control. I would also deploy the Worker to my Cloudflare account and measure Workers AI latency on the same evaluation set.
+Next I would deploy the Worker to my Cloudflare account and measure Workers AI on the same evaluation set. I would also add a customer PDF quote and let a manufacturer load its own certified tables under its control.

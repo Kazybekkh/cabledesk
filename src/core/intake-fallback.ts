@@ -30,7 +30,15 @@ function detectInstallation(text: string): Installation | null {
  * Deterministic extractor used by the test provider and as a last-resort
  * fallback when a model cannot produce schema-valid intake JSON.
  */
-export function extractIntakeDeterministic(text: string): IntakeResult {
+export function splitRfqLines(text: string): string[] {
+  const marked = text.split(/(?:^|\n)\s*(?:line\s*\d+\s*[:.)-]|item\s*\d+\s*[:.)-])/i).map((part) => part.trim()).filter(Boolean);
+  if (marked.length > 1) return marked.slice(0, 8);
+  const bullets = text.split(/\n+/).map((part) => part.trim()).filter((part) => /\d+\s*cores?\b/i.test(part) && /(\d+(?:\.\d+)?)\s*(?:m|metres|meters)\b/i.test(part));
+  if (bullets.length > 1) return bullets.slice(0, 8);
+  return [text];
+}
+
+function extractOneLine(text: string): RfqLine {
   const cores = num(text.match(/(\d+)\s*cores?\b/i));
   const size = num(text.match(/(\d+(?:\.\d+)?)\s*(?:mm2|mm²|sq\.?\s*mm)/i));
   const length = num(text.match(/(\d+(?:\.\d+)?)\s*(?:m|metres|meters)\b/i));
@@ -46,18 +54,7 @@ export function extractIntakeDeterministic(text: string): IntakeResult {
       ? 1
       : null;
   const armoured = /\bunarmou?red\b/i.test(text) ? false : /\barmou?red\b|\bswa\b/i.test(text) ? true : null;
-  const customer = text.match(/customer:\s*([^.]+)/i)?.[1]?.trim()
-    ?? text.match(/this is [A-Z][a-z]+ [A-Z][a-z]+ at ([^.]+)/)?.[1]?.trim()
-    ?? null;
-  const projectRef = text.match(/\b(?:ref|project)\s+([A-Z]{1,5}-?\d+[A-Z0-9-]*)/i)?.[1] ?? null;
-
-  const ambiguities: string[] = [];
-  if (length == null) ambiguities.push("Cable length is missing.");
-  if (cores == null) ambiguities.push("Core count is missing.");
-  if (loadA == null && loadKw == null) ambiguities.push("Load current or power is missing.");
-  if (size == null && loadA == null && loadKw == null) ambiguities.push("Neither cable size nor load is stated.");
-
-  const line: RfqLine = {
+  return {
     description: text.slice(0, 180),
     cores,
     crossSectionMm2: size,
@@ -74,11 +71,44 @@ export function extractIntakeDeterministic(text: string): IntakeResult {
     ambientC: ambient,
     maxVoltDropPct: drop,
   };
+}
+
+export function extractIntakeDeterministic(text: string): IntakeResult {
+  const segments = splitRfqLines(text).filter((segment, index, all) => {
+    if (all.length === 1) return true;
+    return /\d+\s*cores?\b/i.test(segment) || /(\d+(?:\.\d+)?)\s*(?:m|metres|meters)\b/i.test(segment);
+  });
+  const shared = extractOneLine(text);
+  const lines = (segments.length ? segments : [text]).map((segment) => {
+    const line = extractOneLine(segment);
+    return {
+      ...line,
+      voltageV: line.voltageV ?? shared.voltageV,
+      phases: line.phases ?? shared.phases,
+      conductor: line.conductor ?? shared.conductor,
+      insulation: line.insulation ?? shared.insulation,
+      installation: line.installation ?? shared.installation,
+      ambientC: line.ambientC ?? shared.ambientC,
+      maxVoltDropPct: line.maxVoltDropPct ?? shared.maxVoltDropPct,
+    };
+  });
+  const customer = text.match(/customer:\s*([^.]+)/i)?.[1]?.trim()
+    ?? text.match(/this is [A-Z][a-z]+ [A-Z][a-z]+ at ([^.]+)/)?.[1]?.trim()
+    ?? text.match(/buyer is ([^.]+)/i)?.[1]?.trim()
+    ?? null;
+  const projectRef = text.match(/\b(?:ref|project)\s+([A-Z]{1,5}-?\d+[A-Z0-9-]*)/i)?.[1] ?? null;
+
+  const ambiguities: string[] = [];
+  lines.forEach((line, index) => {
+    if (line.lengthM == null) ambiguities.push(`Line ${index + 1} is missing length.`);
+    if (line.cores == null) ambiguities.push(`Line ${index + 1} is missing core count.`);
+    if (line.loadA == null && line.loadKw == null) ambiguities.push(`Line ${index + 1} is missing load.`);
+  });
 
   return {
     customerName: customer,
     projectRef,
-    lines: [line],
+    lines,
     notes: null,
     ambiguities,
     injectionSuspected: false,

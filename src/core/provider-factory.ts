@@ -51,7 +51,7 @@ export function createProvider(env: ProviderEnv, faults: DemoFaults = {}, ai?: W
     ));
   }
   if (kind === "workers-ai") {
-    const model = env.WORKERS_AI_MODEL ?? "@cf/meta/llama-3.1-8b-instruct";
+    const model = env.WORKERS_AI_MODEL ?? "@cf/meta/llama-3.3-70b-instruct-fp8-fast";
     if (ai) return wrap(new WorkersAiBindingProvider(model, ai));
     if (env.CF_ACCOUNT_ID && env.CF_API_TOKEN) return wrap(new WorkersAiRestProvider(model, env.CF_ACCOUNT_ID, env.CF_API_TOKEN));
     throw new Error("Workers AI needs an AI binding or CF_ACCOUNT_ID and CF_API_TOKEN.");

@@ -83,6 +83,10 @@ textarea {
 .faults { border: 1px dashed var(--line); border-radius: 12px; margin: 12px 0; padding: 10px 12px; }
 .faults label { display: block; margin: 6px 0; font-size: 14px; }
 .actions { display: flex; gap: 8px; }
+.pipeline { display: flex; flex-wrap: wrap; gap: 8px; list-style: none; padding: 0; margin: 0 0 16px; }
+.pipeline li { border: 1px solid var(--line); border-radius: 999px; padding: 6px 10px; background: var(--panel); font-size: 13px; }
+.pipeline li.done { background: #e7f3ec; border-color: #b7d7c4; }
+.pipeline li.active { background: #f3e6d8; border-color: #d7b48d; }
 .trace { list-style: none; margin: 0; padding: 0; max-height: 560px; overflow: auto; }
 .trace li {
   border-left: 3px solid var(--line);
@@ -106,7 +110,7 @@ textarea {
 .check { padding: 8px 10px; border-radius: 10px; background: #f7f3ec; }
 .check.fail { background: #f8e8e6; }
 .approval { margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--line); }
-.metrics { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin-bottom: 16px; }
+.metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 12px; margin-bottom: 16px; }
 .metric { background: var(--panel); border: 1px solid var(--line); border-radius: 16px; padding: 16px; }
 .metric strong { display: block; font-size: 28px; }
 .error { color: var(--bad); }

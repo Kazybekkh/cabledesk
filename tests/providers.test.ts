@@ -1,0 +1,58 @@
+import { describe, expect, it } from "vitest";
+import { workersAiText } from "../src/core/providers/http";
+import { normalizeIntake } from "../src/core/schema";
+
+describe("Workers AI response shapes", () => {
+  it("reads a Cloudflare JSON Mode object", () => {
+    expect(workersAiText({ response: { route: "quote" } })).toContain("quote");
+  });
+
+  it("reads an OpenAI-style completion", () => {
+    expect(workersAiText({ choices: [{ message: { content: "{\"accept\":true}" } }] })).toBe("{\"accept\":true}");
+  });
+
+  it("reads a reasoning output array and ignores the reasoning item", () => {
+    const text = workersAiText({
+      output: [
+        { type: "reasoning", content: "thinking" },
+        { type: "message", content: "{\"narrative\":\"Checked total is 66.55 GBP after the auditor finished.\"}" },
+      ],
+    });
+    expect(text).toContain("66.55");
+  });
+
+  it("unwraps a REST result envelope", () => {
+    expect(workersAiText({ success: true, result: { response: "{\"route\":\"escalate\"}" } })).toContain("escalate");
+  });
+});
+
+describe("intake normalization", () => {
+  it("turns unstated zeros into null so the first schema check can pass", () => {
+    const normalized = normalizeIntake({
+      customerName: "North Pier Fabrication",
+      projectRef: "NP-441",
+      notes: null,
+      ambiguities: [],
+      injectionSuspected: false,
+      lines: [{
+        description: "lighting",
+        cores: 3,
+        crossSectionMm2: 2.5,
+        lengthM: 40,
+        voltageV: 230,
+        phases: 1,
+        loadKw: 0,
+        loadA: 16,
+        powerFactor: 0,
+        conductor: "copper",
+        insulation: "PVC",
+        armoured: false,
+        installation: "clipped",
+        ambientC: 30,
+        maxVoltDropPct: 0,
+      }],
+    }) as { lines: Array<{ loadKw: number | null; maxVoltDropPct: number | null }> };
+    expect(normalized.lines[0]?.loadKw).toBeNull();
+    expect(normalized.lines[0]?.maxVoltDropPct).toBeNull();
+  });
+});

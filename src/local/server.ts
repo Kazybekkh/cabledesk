@@ -3,7 +3,8 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { createFallbackProvider, createProvider } from "../core/provider-factory";
-import { RateLimiter, MAX_RFQ_CHARS } from "../core/guardrails";
+import { RateLimiter } from "../core/guardrails";
+import { DAILY_RUN_LIMIT, newSessionId, parseDecisionBody, parseRunBody, readSessionId, sessionCookie } from "../core/request";
 import { Orchestrator, createRun } from "../core/orchestrator";
 import { SAMPLE_RFQS } from "../core/samples";
 import { STANDARDS_NOTE } from "../core/standards";
@@ -17,6 +18,23 @@ const publicDir = path.join(root, "public");
 const port = Number(process.env.PORT ?? 8787);
 const store = new FileRunStore(process.env.CABLEDESK_DATA_DIR ?? path.join(root, "data"));
 const limiter = new RateLimiter(30, 10 * 60 * 1000);
+let daily = { day: "", count: 0 };
+
+function takeDailySlot(): boolean {
+  const day = new Date().toISOString().slice(0, 10);
+  if (daily.day !== day) daily = { day, count: 0 };
+  if (daily.count >= DAILY_RUN_LIMIT) return false;
+  daily.count += 1;
+  return true;
+}
+
+function sessionFrom(req: IncomingMessage, res: ServerResponse): string {
+  const existing = readSessionId(req.headers.cookie ?? null);
+  if (existing) return existing;
+  const created = newSessionId();
+  res.setHeader("set-cookie", sessionCookie(created));
+  return created;
+}
 const listeners = new Map<string, Set<ServerResponse>>();
 
 function send(res: ServerResponse, status: number, body: unknown, headers: Record<string, string> = {}): void {
@@ -52,14 +70,30 @@ function notify(state: RunState): void {
   for (const res of set) res.write(payload);
 }
 
-async function startRun(text: string, faults: DemoFaults): Promise<RunState> {
-  const provider = createProvider(process.env, faults);
+async function startRun(text: string, faults: DemoFaults, sessionId: string, degraded: boolean): Promise<RunState> {
+  const provider = createProvider(degraded ? { ...process.env, CABLEDESK_PROVIDER: "test" } : process.env, faults);
   const fallback = createFallbackProvider(process.env);
-  const state = createRun({ rfqText: text, provider, faults });
+  const state = createRun({ rfqText: text, provider, faults, sessionId, degraded });
   await store.save(state);
   const orchestrator = new Orchestrator({
     provider,
-    fallbackProvider: fallback,
+    fallbackProvider: degraded ? undefined : fallback,
+    memory: {
+      recall: async (customerName) => {
+        const rows = await store.list(sessionId);
+        return rows
+          .filter((row) => row.customerName?.toLowerCase() === customerName.toLowerCase())
+          .slice(0, 5)
+          .map((row) => ({
+            runId: row.id,
+            customerName: row.customerName ?? customerName,
+            totalGbp: row.totalGbp,
+            status: row.status,
+            createdAt: row.createdAt,
+          }));
+      },
+      remember: async () => {},
+    },
     onUpdate: async (next) => {
       await store.save(next);
       notify(next);
@@ -83,6 +117,7 @@ const mime: Record<string, string> = {
 const server = createServer(async (req, res) => {
   try {
     const url = new URL(req.url ?? "/", `http://${req.headers.host ?? "localhost"}`);
+    const sessionId = url.pathname.startsWith("/api/") ? sessionFrom(req, res) : "local";
     if (url.pathname === "/api/health") {
       const provider = createProvider(process.env);
       return send(res, 200, {
@@ -95,24 +130,30 @@ const server = createServer(async (req, res) => {
       });
     }
     if (url.pathname === "/api/samples" && req.method === "GET") return send(res, 200, SAMPLE_RFQS);
-    if (url.pathname === "/api/runs" && req.method === "GET") return send(res, 200, await store.list());
+    if (url.pathname === "/api/runs" && req.method === "GET") return send(res, 200, await store.list(sessionId));
     if (url.pathname === "/api/runs" && req.method === "POST") {
       if (!limiter.allow(clientKey(req))) return send(res, 429, { error: "Rate limit exceeded. Try again later." });
-      const body = JSON.parse((await readBody(req)) || "{}") as { text?: string; faults?: DemoFaults };
-      const text = body.text ?? "";
-      if (text.length > MAX_RFQ_CHARS) return send(res, 400, { error: `RFQ exceeds ${MAX_RFQ_CHARS} characters.` });
-      const state = await startRun(text, body.faults ?? {});
-      return send(res, 202, { id: state.id, status: state.status });
+      let parsed;
+      try {
+        parsed = parseRunBody(JSON.parse((await readBody(req)) || "{}"));
+      } catch (error) {
+        return send(res, 400, { error: error instanceof Error ? error.message : "Invalid request body." });
+      }
+      const degraded = !takeDailySlot();
+      const state = await startRun(parsed.text, parsed.faults, sessionId, degraded);
+      return send(res, 202, { id: state.id, status: state.status, degraded });
     }
     const runMatch = url.pathname.match(/^\/api\/runs\/([^/]+)$/);
     if (runMatch && req.method === "GET") {
       const state = await store.load(runMatch[1] ?? "");
-      if (!state) return send(res, 404, { error: "Run not found" });
+      if (!state || state.sessionId !== sessionId) return send(res, 404, { error: "Run not found" });
       return send(res, 200, state);
     }
     const eventMatch = url.pathname.match(/^\/api\/runs\/([^/]+)\/events$/);
     if (eventMatch && req.method === "GET") {
       const id = eventMatch[1] ?? "";
+      const owned = await store.load(id);
+      if (!owned || owned.sessionId !== sessionId) return send(res, 404, { error: "Run not found" });
       res.writeHead(200, {
         "content-type": "text/event-stream",
         "cache-control": "no-store",
@@ -127,14 +168,16 @@ const server = createServer(async (req, res) => {
     const approveMatch = url.pathname.match(/^\/api\/runs\/([^/]+)\/decision$/);
     if (approveMatch && req.method === "POST") {
       const state = await store.load(approveMatch[1] ?? "");
-      if (!state) return send(res, 404, { error: "Run not found" });
+      if (!state || state.sessionId !== sessionId) return send(res, 404, { error: "Run not found" });
       if (state.status !== "awaiting_approval") return send(res, 409, { error: "Run is not waiting for approval." });
-      const body = JSON.parse((await readBody(req)) || "{}") as { decision?: "approved" | "rejected"; note?: string };
-      if (body.decision !== "approved" && body.decision !== "rejected") {
-        return send(res, 400, { error: "decision must be approved or rejected" });
+      let body;
+      try {
+        body = parseDecisionBody(JSON.parse((await readBody(req)) || "{}"));
+      } catch (error) {
+        return send(res, 400, { error: error instanceof Error ? error.message : "Invalid decision." });
       }
       state.approval.decision = body.decision;
-      state.approval.note = body.note ?? null;
+      state.approval.note = body.note;
       state.approval.decidedAt = Date.now();
       state.status = body.decision;
       state.trace.push({
@@ -143,7 +186,7 @@ const server = createServer(async (req, res) => {
         at: Date.now(),
         kind: "approval",
         agent: "human",
-        name: `decision.${body.decision}`,
+        name: body.decision === "approved" ? "Human approved the quote" : "Human rejected the quote",
         status: "ok",
         detail: { note: state.approval.note },
       });

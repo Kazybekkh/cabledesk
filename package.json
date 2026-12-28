@@ -7,7 +7,7 @@
   "scripts": {
     "dev": "tsx src/local/server.ts",
     "dev:worker": "wrangler dev",
-    "test": "vitest run",
+    "test": "vitest run && vitest run --config vitest.workers.config.ts",
     "test:watch": "vitest",
     "typecheck": "wrangler types && node scripts/strip-generated-dashes.mjs && tsc --noEmit",
     "eval": "tsx eval/run.ts",
@@ -26,6 +26,7 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@cloudflare/vitest-plugin": "^1.13.2",
     "playwright": "^1.66.1"
   }
 }

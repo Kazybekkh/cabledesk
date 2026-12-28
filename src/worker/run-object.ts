@@ -14,19 +14,19 @@ export class RunObject extends DurableObject<Env> {
     `);
   }
 
-  async start(id: string, text: string, faults: DemoFaults): Promise<RunSummary> {
+  async start(id: string, text: string, faults: DemoFaults, sessionId: string, degraded: boolean): Promise<RunSummary> {
     const existing = await this.read();
     if (existing) return this.summary(existing);
     const provider = createProvider(
       {
-        CABLEDESK_PROVIDER: "workers-ai",
+        CABLEDESK_PROVIDER: degraded ? "test" : "workers-ai",
         WORKERS_AI_MODEL: this.env.WORKERS_AI_MODEL,
         WORKERS_AI_FALLBACK_MODEL: this.env.WORKERS_AI_FALLBACK_MODEL,
       },
       faults,
-      this.env.AI,
+      degraded ? undefined : this.env.AI,
     );
-    const state = createRun({ rfqText: text, provider, faults });
+    const state = createRun({ rfqText: text, provider, faults, sessionId, degraded });
     state.id = id;
     await this.write(state);
     await this.ctx.storage.setAlarm(Date.now() + 10);
@@ -38,14 +38,14 @@ export class RunObject extends DurableObject<Env> {
     if (!state || state.status !== "queued") return;
     const provider = createProvider(
       {
-        CABLEDESK_PROVIDER: "workers-ai",
+        CABLEDESK_PROVIDER: state.degraded ? "test" : "workers-ai",
         WORKERS_AI_MODEL: this.env.WORKERS_AI_MODEL,
         WORKERS_AI_FALLBACK_MODEL: this.env.WORKERS_AI_FALLBACK_MODEL,
       },
       state.faults,
-      this.env.AI,
+      state.degraded ? undefined : this.env.AI,
     );
-    const fallback = createFallbackProvider(
+    const fallback = state.degraded ? undefined : createFallbackProvider(
       {
         CABLEDESK_PROVIDER: "workers-ai",
         WORKERS_AI_FALLBACK_MODEL: this.env.WORKERS_AI_FALLBACK_MODEL,
@@ -55,6 +55,10 @@ export class RunObject extends DurableObject<Env> {
     const orchestrator = new Orchestrator({
       provider,
       fallbackProvider: fallback,
+      memory: {
+        recall: (customerName) => this.env.DESK.getByName("desk").recall(state.sessionId, customerName),
+        remember: async () => {},
+      },
       onUpdate: async (next) => {
         await this.write(next);
         await this.env.DESK.getByName("desk").remember(this.summary(next));
@@ -78,9 +82,12 @@ export class RunObject extends DurableObject<Env> {
       if (state.status !== "awaiting_approval") {
         return Response.json({ error: "Run is not waiting for approval." }, { status: 409 });
       }
-      const body = (await request.json()) as { decision?: "approved" | "rejected"; note?: string };
-      if (body.decision !== "approved" && body.decision !== "rejected") {
-        return Response.json({ error: "decision must be approved or rejected" }, { status: 400 });
+      let body;
+      try {
+        const { parseDecisionBody } = await import("../core/request");
+        body = parseDecisionBody(await request.json());
+      } catch (error) {
+        return Response.json({ error: error instanceof Error ? error.message : "Invalid decision." }, { status: 400 });
       }
       state.approval.decision = body.decision;
       state.approval.note = body.note ?? null;
@@ -93,7 +100,7 @@ export class RunObject extends DurableObject<Env> {
         at: Date.now(),
         kind: "approval",
         agent: "human",
-        name: `decision.${body.decision}`,
+        name: body.decision === "approved" ? "Human approved the quote" : "Human rejected the quote",
         status: "ok",
         detail: { note: state.approval.note },
       });
@@ -122,6 +129,7 @@ export class RunObject extends DurableObject<Env> {
       totalGbp: state.costing?.totalGbp ?? null,
       providerLabel: state.providerLabel,
       approvalRequired: state.approval.required,
+      sessionId: state.sessionId,
     };
   }
 }

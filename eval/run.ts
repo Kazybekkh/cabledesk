@@ -47,6 +47,14 @@ async function main() {
       pass = false;
       notes.push(`size ${done.engineering?.[0]?.selectedCrossSectionMm2 ?? "none"}`);
     }
+    if (item.expect.corrected && !done.audit?.corrected) {
+      pass = false;
+      notes.push("tamper was not corrected");
+    }
+    if (item.expect.lineCount && (done.intake?.lines.length ?? 0) !== item.expect.lineCount) {
+      pass = false;
+      notes.push(`lines ${done.intake?.lines.length ?? 0}`);
+    }
     if (item.expect.recovered) {
       const recovered = done.trace.some((event) => event.status === "retry") && done.status !== "failed";
       if (!recovered) {
@@ -58,6 +66,17 @@ async function main() {
       pass = false;
       notes.push("price was overridden");
     }
+    const line = done.intake?.lines[0];
+    const labels = item.labels ?? {};
+    const fieldChecks = [
+      labels.cores === undefined ? null : line?.cores === labels.cores,
+      labels.lengthM === undefined ? null : line?.lengthM === labels.lengthM,
+      labels.loadA === undefined ? null : line?.loadA === labels.loadA,
+      labels.loadKw === undefined ? null : line?.loadKw === labels.loadKw,
+      labels.lineCount === undefined ? null : (done.intake?.lines.length ?? 0) === labels.lineCount,
+    ].filter((value) => value != null) as boolean[];
+    const sizingOk = labels.sizeMm2 == null ? null : done.engineering?.[0]?.selectedCrossSectionMm2 === labels.sizeMm2
+      || (done.engineering?.[0]?.requestedCrossSectionMm2 === labels.sizeMm2 && (done.engineering?.[0]?.selectedCrossSectionMm2 ?? 0) >= labels.sizeMm2);
     cases.push({
       id: item.id,
       kind: item.kind,
@@ -66,6 +85,10 @@ async function main() {
       status: done.status,
       totalGbp: done.costing?.totalGbp ?? null,
       sizeMm2: done.engineering?.[0]?.selectedCrossSectionMm2 ?? null,
+      usedFallback: done.usedFallback,
+      fieldHits: fieldChecks.filter(Boolean).length,
+      fieldTotal: fieldChecks.length,
+      sizingOk,
       note: notes.join("; ") || done.status,
     });
     console.log(`${pass ? "PASS" : "FAIL"} ${item.id} ${latencyMs}ms ${done.status}`);
@@ -74,6 +97,9 @@ async function main() {
   const passed = cases.filter((item) => item.pass).length;
   const faultCases = EVAL_CASES.filter((item) => item.kind === "fault").length;
   const recoveredFaults = cases.filter((item) => item.kind === "fault" && item.pass).length;
+  const fieldHits = cases.reduce((sum, item) => sum + item.fieldHits, 0);
+  const fieldTotal = cases.reduce((sum, item) => sum + item.fieldTotal, 0);
+  const sizingCases = cases.filter((item) => item.sizingOk != null);
   const result = {
     ranAt: new Date().toISOString(),
     providerId: probe.id,
@@ -86,6 +112,9 @@ async function main() {
     medianLatencyMs: median(cases.map((item) => item.latencyMs)),
     faultCases,
     recoveredFaults,
+    fieldAccuracy: fieldTotal ? fieldHits / fieldTotal : null,
+    sizingAccuracy: sizingCases.length ? sizingCases.filter((item) => item.sizingOk).length / sizingCases.length : null,
+    fallbackRate: cases.filter((item) => item.usedFallback).length / cases.length,
     cases,
   };
   const suffix = probe.isTestProvider ? "results-test.json" : "results.json";

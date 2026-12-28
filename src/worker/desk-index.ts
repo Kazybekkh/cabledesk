@@ -1,8 +1,16 @@
 import { DurableObject } from "cloudflare:workers";
-import { MAX_RFQ_CHARS } from "../core/guardrails";
+import evalResults from "../../eval/results.json";
 import { SAMPLE_RFQS } from "../core/samples";
 import { STANDARDS_NOTE } from "../core/standards";
-import type { DemoFaults, RunSummary } from "../core/types";
+import {
+  DAILY_RUN_LIMIT,
+  RUN_TTL_MS,
+  newSessionId,
+  parseRunBody,
+  readSessionId,
+  sessionCookie,
+} from "../core/request";
+import type { PriorQuote, RunSummary } from "../core/types";
 
 interface RateRow extends Record<string, SqlStorageValue> {
   key: string;
@@ -15,6 +23,7 @@ export class DeskIndex extends DurableObject<Env> {
     this.ctx.storage.sql.exec(`
       CREATE TABLE IF NOT EXISTS runs (
         id TEXT PRIMARY KEY,
+        session_id TEXT NOT NULL,
         created_at INTEGER NOT NULL,
         updated_at INTEGER NOT NULL,
         status TEXT NOT NULL,
@@ -25,15 +34,28 @@ export class DeskIndex extends DurableObject<Env> {
       );
       CREATE TABLE IF NOT EXISTS rates (
         key TEXT PRIMARY KEY,
-        hits TEXT NOT NULL
+        hits TEXT NOT NULL,
+        updated_at INTEGER NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS budget (
+        day TEXT PRIMARY KEY,
+        count INTEGER NOT NULL
       );
     `);
   }
 
   async fetch(request: Request): Promise<Response> {
+    this.expire();
     const url = new URL(request.url);
+    const session = this.session(request);
+    const respond = (body: unknown, status = 200) => {
+      const response = Response.json(body, { status });
+      response.headers.append("set-cookie", sessionCookie(session.id));
+      return response;
+    };
+
     if (url.pathname === "/api/health") {
-      return Response.json({
+      return respond({
         ok: true,
         providerId: "workers-ai",
         providerLabel: "Cloudflare Workers AI",
@@ -42,15 +64,12 @@ export class DeskIndex extends DurableObject<Env> {
         standardsNote: STANDARDS_NOTE,
       });
     }
-    if (url.pathname === "/api/samples") return Response.json(SAMPLE_RFQS);
-    if (url.pathname === "/api/eval") {
-      return Response.json({
-        error: "Evaluation results are produced by the local harness and committed under eval/results.json.",
-      }, { status: 404 });
-    }
+    if (url.pathname === "/api/samples") return respond(SAMPLE_RFQS);
+    if (url.pathname === "/api/eval") return respond(evalResults);
     if (url.pathname === "/api/runs" && request.method === "GET") {
       const rows = this.ctx.storage.sql.exec<{
         id: string;
+        session_id: string;
         created_at: number;
         updated_at: number;
         status: RunSummary["status"];
@@ -59,9 +78,10 @@ export class DeskIndex extends DurableObject<Env> {
         provider_label: string;
         approval_required: number;
       }>(
-        "SELECT id, created_at, updated_at, status, customer_name, total_gbp, provider_label, approval_required FROM runs ORDER BY created_at DESC LIMIT 50",
+        "SELECT id, session_id, created_at, updated_at, status, customer_name, total_gbp, provider_label, approval_required FROM runs WHERE session_id = ? ORDER BY created_at DESC LIMIT 50",
+        session.id,
       ).toArray();
-      return Response.json(rows.map((row) => ({
+      return respond(rows.map((row) => ({
         id: row.id,
         createdAt: row.created_at,
         updatedAt: row.updated_at,
@@ -70,34 +90,41 @@ export class DeskIndex extends DurableObject<Env> {
         totalGbp: row.total_gbp,
         providerLabel: row.provider_label,
         approvalRequired: Boolean(row.approval_required),
+        sessionId: row.session_id,
       })));
     }
     if (url.pathname === "/api/runs" && request.method === "POST") {
       const ip = request.headers.get("cf-connecting-ip") ?? "local";
-      if (!this.allow(ip)) return Response.json({ error: "Rate limit exceeded. Try again later." }, { status: 429 });
-      const body = (await request.json()) as { text?: string; faults?: DemoFaults };
-      const text = body.text ?? "";
-      if (text.length > MAX_RFQ_CHARS) {
-        return Response.json({ error: `RFQ exceeds ${MAX_RFQ_CHARS} characters.` }, { status: 400 });
+      if (!this.allow(ip)) return respond({ error: "Rate limit exceeded. Try again later." }, 429);
+      let parsed;
+      try {
+        parsed = parseRunBody(await request.json());
+      } catch (error) {
+        return respond({ error: error instanceof Error ? error.message : "Invalid request body." }, 400);
       }
+      const degraded = !this.takeDailySlot();
       const id = `run_${crypto.randomUUID()}`;
       const stub = this.env.RUNS.getByName(id);
-      const created = await stub.start(id, text, body.faults ?? {});
+      const created = await stub.start(id, parsed.text, parsed.faults, session.id, degraded);
       this.upsert(created);
-      return Response.json({ id, status: created.status }, { status: 202 });
+      return respond({ id, status: created.status, degraded }, 202);
     }
 
     const runMatch = url.pathname.match(/^\/api\/runs\/([^/]+)(?:\/(events|decision))?$/);
     if (runMatch) {
       const id = runMatch[1] ?? "";
+      if (!this.owns(id, session.id)) return respond({ error: "Run not found" }, 404);
       const stub = this.env.RUNS.getByName(id);
       const response = await stub.fetch(request);
+      const headers = new Headers(response.headers);
+      headers.append("set-cookie", sessionCookie(session.id));
       if (runMatch[2] === "decision" && response.ok) {
         const state = (await response.clone().json()) as {
           id: string;
+          sessionId: string;
           createdAt: number;
           updatedAt: number;
-          status: string;
+          status: RunSummary["status"];
           intake: { customerName: string | null } | null;
           costing: { totalGbp: number } | null;
           providerLabel: string;
@@ -105,29 +132,60 @@ export class DeskIndex extends DurableObject<Env> {
         };
         this.upsert({
           id: state.id,
+          sessionId: state.sessionId,
           createdAt: state.createdAt,
           updatedAt: state.updatedAt,
-          status: state.status as RunSummary["status"],
+          status: state.status,
           customerName: state.intake?.customerName ?? null,
           totalGbp: state.costing?.totalGbp ?? null,
           providerLabel: state.providerLabel,
           approvalRequired: state.approval.required,
         });
       }
-      return response;
+      return new Response(response.body, { status: response.status, headers });
     }
 
-    return Response.json({ error: "Not found" }, { status: 404 });
+    return respond({ error: "Not found" }, 404);
   }
 
   async remember(summary: RunSummary): Promise<void> {
     this.upsert(summary);
   }
 
+  async recall(sessionId: string, customerName: string): Promise<PriorQuote[]> {
+    const rows = this.ctx.storage.sql.exec<{
+      id: string;
+      customer_name: string | null;
+      total_gbp: number | null;
+      status: PriorQuote["status"];
+      created_at: number;
+    }>(
+      "SELECT id, customer_name, total_gbp, status, created_at FROM runs WHERE session_id = ? AND lower(customer_name) = lower(?) ORDER BY created_at DESC LIMIT 5",
+      sessionId,
+      customerName,
+    ).toArray();
+    return rows.map((row) => ({
+      runId: row.id,
+      customerName: row.customer_name ?? customerName,
+      totalGbp: row.total_gbp,
+      status: row.status,
+      createdAt: row.created_at,
+    }));
+  }
+
+  private session(request: Request): { id: string } {
+    return { id: readSessionId(request.headers.get("cookie")) ?? newSessionId() };
+  }
+
+  private owns(id: string, sessionId: string): boolean {
+    const row = this.ctx.storage.sql.exec<{ session_id: string }>("SELECT session_id FROM runs WHERE id = ?", id).toArray()[0];
+    return row?.session_id === sessionId;
+  }
+
   private upsert(summary: RunSummary): void {
     this.ctx.storage.sql.exec(
-      `INSERT INTO runs (id, created_at, updated_at, status, customer_name, total_gbp, provider_label, approval_required)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      `INSERT INTO runs (id, session_id, created_at, updated_at, status, customer_name, total_gbp, provider_label, approval_required)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(id) DO UPDATE SET
          updated_at = excluded.updated_at,
          status = excluded.status,
@@ -136,6 +194,7 @@ export class DeskIndex extends DurableObject<Env> {
          provider_label = excluded.provider_label,
          approval_required = excluded.approval_required`,
       summary.id,
+      summary.sessionId,
       summary.createdAt,
       summary.updatedAt,
       summary.status,
@@ -151,11 +210,28 @@ export class DeskIndex extends DurableObject<Env> {
     const row = this.ctx.storage.sql.exec<RateRow>("SELECT key, hits FROM rates WHERE key = ?", key).toArray()[0];
     const hits = (row ? (JSON.parse(row.hits) as number[]) : []).filter((ts) => now - ts < 10 * 60 * 1000);
     if (hits.length >= 30) {
-      this.ctx.storage.sql.exec("INSERT OR REPLACE INTO rates (key, hits) VALUES (?, ?)", key, JSON.stringify(hits));
+      this.ctx.storage.sql.exec("INSERT OR REPLACE INTO rates (key, hits, updated_at) VALUES (?, ?, ?)", key, JSON.stringify(hits), now);
       return false;
     }
     hits.push(now);
-    this.ctx.storage.sql.exec("INSERT OR REPLACE INTO rates (key, hits) VALUES (?, ?)", key, JSON.stringify(hits));
+    this.ctx.storage.sql.exec("INSERT OR REPLACE INTO rates (key, hits, updated_at) VALUES (?, ?, ?)", key, JSON.stringify(hits), now);
     return true;
+  }
+
+  private takeDailySlot(): boolean {
+    const day = new Date().toISOString().slice(0, 10);
+    const row = this.ctx.storage.sql.exec<{ count: number }>("SELECT count FROM budget WHERE day = ?", day).toArray()[0];
+    const count = row?.count ?? 0;
+    if (count >= DAILY_RUN_LIMIT) return false;
+    this.ctx.storage.sql.exec("INSERT OR REPLACE INTO budget (day, count) VALUES (?, ?)", day, count + 1);
+    return true;
+  }
+
+  private expire(): void {
+    const cutoff = Date.now() - RUN_TTL_MS;
+    this.ctx.storage.sql.exec("DELETE FROM runs WHERE updated_at < ?", cutoff);
+    this.ctx.storage.sql.exec("DELETE FROM rates WHERE updated_at < ?", Date.now() - 10 * 60 * 1000);
+    const day = new Date().toISOString().slice(0, 10);
+    this.ctx.storage.sql.exec("DELETE FROM budget WHERE day < ?", day);
   }
 }

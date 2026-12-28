@@ -32,8 +32,8 @@
     }
   ],
   "vars": {
-    "WORKERS_AI_MODEL": "@cf/meta/llama-3.1-8b-instruct",
-    "WORKERS_AI_FALLBACK_MODEL": "@cf/meta/llama-3.2-3b-instruct",
+    "WORKERS_AI_MODEL": "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+    "WORKERS_AI_FALLBACK_MODEL": "@cf/openai/gpt-oss-20b",
     "HIGH_VALUE_GBP": "5000",
     "MAX_RFQ_CHARS": "4000"
   }

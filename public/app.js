@@ -11,10 +11,29 @@ function money(value) {
 }
 
 async function api(path, options) {
-  const response = await fetch(path, options);
+  const response = await fetch(path, { credentials: "same-origin", ...options });
   const data = await response.json();
   if (!response.ok) throw new Error(data.error || "Request failed");
   return data;
+}
+
+const PIPELINE = [
+  ["guard", "Guard"],
+  ["planner", "Planner"],
+  ["intake", "Intake"],
+  ["critic", "Critic"],
+  ["engineering", "Engineering"],
+  ["commercial", "Commercial"],
+  ["auditor", "Auditor"],
+];
+
+function renderPipeline(trace) {
+  const seen = new Set((trace || []).map((event) => event.agent));
+  $("pipeline").innerHTML = PIPELINE.map(([id, label]) => {
+    const done = seen.has(id) && (trace || []).some((event) => event.agent === id && event.status === "ok");
+    const active = seen.has(id) && !done;
+    return `<li class="${done ? "done" : active ? "active" : ""}">${label}</li>`;
+  }).join("");
 }
 
 function setView(view) {
@@ -30,14 +49,13 @@ function setView(view) {
 }
 
 function renderTrace(trace) {
+  renderPipeline(trace);
   $("trace").innerHTML = trace.map((event) => {
-    const raw = event.detail?.error || event.detail?.note || event.detail?.totalGbp || event.detail?.modelName || "";
-    const detail = String(raw).includes("Too small") || String(raw).startsWith("[")
-      ? "Schema check failed, retrying"
-      : String(raw).slice(0, 140);
+    const raw = event.detail?.error || event.detail?.reason || event.detail?.note || event.detail?.totalGbp || "";
+    const detail = String(raw).slice(0, 140);
     return `<li class="${event.status}">
-      <strong>${event.agent}: ${event.name}</strong>
-      <small>#${event.seq} · ${event.status}${event.durationMs != null ? ` · ${event.durationMs} ms` : ""}${detail ? ` · ${detail}` : ""}</small>
+      <strong>${event.name}</strong>
+      <small>${event.agent} · ${event.status}${event.durationMs != null ? ` · ${event.durationMs} ms` : ""}${detail ? ` · ${detail}` : ""}</small>
     </li>`;
   }).join("") || "<li>No steps yet.</li>";
 }
@@ -58,6 +76,10 @@ function renderQuote(run) {
     `<div class="check ${check.pass ? "" : "fail"}"><strong>${check.label}</strong><div>${check.detail}</div></div>`
   )).join("");
   const findings = quote.audit.findings.map((finding) => `<li>${finding.severity}: ${finding.message}</li>`).join("");
+  const choices = (run.decision?.choices || []).map((choice) => `<li>${choice.explanation}</li>`).join("");
+  const memory = run.memory?.priorQuotes?.length
+    ? `<p>Memory: ${run.memory.priorQuotes.length} earlier quote(s) for ${run.memory.customerName}.</p>`
+    : "";
   $("quoteBody").innerHTML = `
     <p>${quote.narrative}</p>
     <p><strong>${quote.customerName || "Customer not named"}</strong> · ${quote.projectRef || "No project ref"} · lead time ${quote.schedule.leadTimeDays} days · promise ${quote.schedule.promiseDate}</p>
@@ -65,8 +87,12 @@ function renderQuote(run) {
     <p>Material ${money(quote.costing.materialGbp)} · conversion ${money(quote.costing.conversionGbp)} · margin ${money(quote.costing.marginGbp)} · <strong>Total ${money(quote.costing.totalGbp)}</strong></p>
     <h3>Engineering checks</h3>
     <div class="checks">${checks}</div>
+    <h3>Engineering decision</h3>
+    <ul>${choices || "<li>No design choice recorded.</li>"}</ul>
+    ${memory}
     <h3>Auditor</h3>
     <ul>${findings}</ul>
+    ${quote.audit.corrected ? "<p>The auditor corrected a figure before release.</p>" : ""}
     <p class="disclaimer">${quote.standardsNote}</p>
   `;
   const waiting = run.status === "awaiting_approval";
@@ -77,6 +103,7 @@ function renderQuote(run) {
 async function refreshRun() {
   if (!state.runId) return;
   const run = await api(`/api/runs/${state.runId}`);
+  $("formError").hidden = true;
   $("runStatus").textContent = run.status.replaceAll("_", " ");
   renderTrace(run.trace || []);
   renderQuote(run);
@@ -93,6 +120,7 @@ async function startRun() {
     toolFailureOnce: $("faultTool").checked,
     malformedModelOnce: $("faultModel").checked,
     rateLimitOnce: $("faultRate").checked,
+    tamperTotalOnce: $("faultTamper").checked,
   };
   try {
     const created = await api("/api/runs", {
@@ -142,6 +170,9 @@ async function loadEval() {
       ["Pass rate", `${Math.round(result.passRate * 100)}%`],
       ["Median latency", `${result.medianLatencyMs} ms`],
       ["Recovered faults", `${result.recoveredFaults}/${result.faultCases}`],
+      ["Field accuracy", result.fieldAccuracy == null ? "n/a" : `${Math.round(result.fieldAccuracy * 100)}%`],
+      ["Sizing accuracy", result.sizingAccuracy == null ? "n/a" : `${Math.round(result.sizingAccuracy * 100)}%`],
+      ["Fallback used", result.fallbackRate == null ? "n/a" : `${Math.round(result.fallbackRate * 100)}%`],
     ].map(([label, value]) => `<div class="metric"><span>${label}</span><strong>${value}</strong></div>`).join("");
     $("evalBody").innerHTML = result.cases.map((item) => `<tr>
       <td>${item.id}</td><td>${item.kind}</td><td>${item.pass ? "pass" : "fail"}</td>
@@ -192,6 +223,7 @@ $("historyBody").addEventListener("click", async (event) => {
   await refreshRun();
 });
 
+renderPipeline([]);
 boot().catch((error) => {
   $("providerLabel").textContent = "Unavailable";
   $("formError").hidden = false;

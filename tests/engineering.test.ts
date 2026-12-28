@@ -89,6 +89,7 @@ describe("costing, scheduling, and audit", () => {
       costing,
       schedule,
       todayIso: "2026-12-28",
+      sourceText: "180 m of 3 core cable, 16 A",
     });
     expect(audit.passed).toBe(true);
     expect(audit.recomputedTotalGbp).toBe(costing.totalGbp);
@@ -111,6 +112,7 @@ describe("costing, scheduling, and audit", () => {
       costing: { ...costing, totalGbp: 1 },
       schedule,
       todayIso: "2026-12-28",
+      sourceText: "180 m of 3 core cable, 16 A",
     });
     expect(audit.passed).toBe(false);
   });

@@ -27,6 +27,15 @@ export class TestProvider implements LlmProvider {
 
   constructor(private readonly faults: DemoFaults = {}) {}
 
+  private reply(started: number, value: unknown): ModelResponse {
+    return {
+      text: JSON.stringify(value),
+      providerId: this.id,
+      modelName: this.modelName,
+      latencyMs: Date.now() - started,
+    };
+  }
+
   async complete(request: ModelRequest): Promise<ModelResponse> {
     const started = Date.now();
     if (this.faults.rateLimitOnce && !this.rateLimitUsed) {
@@ -63,16 +72,44 @@ export class TestProvider implements LlmProvider {
       };
     }
 
-    if (request.schemaName === "narrative") {
-      return {
-        text: JSON.stringify({
-          narrative:
-            "Harbour & Vale Cable Works can supply the engineered construction below. Figures were calculated by deterministic tools and rechecked by the auditor.",
-        }),
-        providerId: this.id,
-        modelName: this.modelName,
-        latencyMs: Date.now() - started,
+    if (request.schemaName === "planner") {
+      const intake = extractIntakeDeterministic(body);
+      const incomplete = intake.lines.some((line) => line.lengthM == null || line.cores == null || (line.loadA == null && line.loadKw == null));
+      return this.reply(started, {
+        route: incomplete ? "escalate" : "quote",
+        compareConductors: intake.lines.some((line) => line.conductor == null || line.crossSectionMm2 == null),
+        reason: incomplete ? "The request is missing a length, core count, or load." : "The request has enough facts to quote.",
+      });
+    }
+
+    if (request.schemaName === "critic") {
+      return this.reply(started, { accept: true, sendBack: false, issues: [] });
+    }
+
+    if (request.schemaName === "engineering") {
+      const payload = JSON.parse(request.messages.at(-1)?.content ?? "{}") as {
+        candidates?: Array<{ id: string; lineIndex: number; feasible: boolean; estimatedMaterialGbp: number; conductor: string }>;
       };
+      const candidates = payload.candidates ?? [];
+      const lineIndexes = [...new Set(candidates.map((item) => item.lineIndex))];
+      const choices = lineIndexes.map((lineIndex) => {
+        const feasible = candidates.filter((item) => item.lineIndex === lineIndex && item.feasible);
+        const chosen = [...feasible].sort((a, b) => a.estimatedMaterialGbp - b.estimatedMaterialGbp)[0] ?? candidates.find((item) => item.lineIndex === lineIndex);
+        return {
+          lineIndex,
+          candidateId: chosen?.id ?? `${lineIndex}:copper:none`,
+          explanation: `Selected ${chosen?.conductor ?? "copper"} because it is a feasible catalog design with the lowest material cost among the tool-produced candidates.`,
+        };
+      });
+      return this.reply(started, { choices });
+    }
+
+    if (request.schemaName === "narrative" || request.schemaName === "commercial") {
+      const payload = request.messages.at(-1)?.content ?? "";
+      const total = payload.match(/"totalGbp":\s*([0-9.]+)/)?.[1] ?? "";
+      return this.reply(started, {
+        narrative: `Harbour & Vale Cable Works can supply this construction. The checked total is ${total} GBP. Figures were calculated by deterministic tools and rechecked by the auditor.`,
+      });
     }
 
     throw new ProviderError(`Unknown schema ${request.schemaName}`, 400, false);

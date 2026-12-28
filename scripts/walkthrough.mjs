@@ -21,7 +21,7 @@ await page.waitForTimeout(2500);
 await page.getByRole("button", { name: "Workshop lighting" }).click();
 mark("sample");
 await page.waitForTimeout(2000);
-await page.screenshot({ path: "/opt/cursor/artifacts/cabledesk_rfq_desk.png", fullPage: false });
+await page.screenshot({ path: "/opt/cursor/artifacts/cabledesk_rfq_desk_pipeline.png", fullPage: false });
 
 async function waitForRun() {
   await page.waitForFunction(() => (document.getElementById("runStatus")?.textContent || "") === "running", null, { timeout: 15000 });
@@ -35,17 +35,20 @@ await page.getByRole("button", { name: "Run the desk" }).click();
 mark("run");
 await waitForRun();
 mark("quoted");
+if (!(await page.locator("#formError").isHidden())) {
+  throw new Error(`Desk showed an error after the quote: ${await page.locator("#formError").textContent()}`);
+}
 await page.waitForTimeout(2000);
 await page.locator("#trace").evaluate((node) => { node.scrollTop = node.scrollHeight; });
 await page.waitForTimeout(2500);
 await page.locator("#quotePanel").scrollIntoViewIfNeeded();
-await page.screenshot({ path: "/opt/cursor/artifacts/cabledesk_quote_trace.png", fullPage: false });
+await page.screenshot({ path: "/opt/cursor/artifacts/cabledesk_quote_trace_agents.png", fullPage: true });
 await page.waitForTimeout(6000);
 
 await page.evaluate(() => window.scrollTo(0, 0));
 await page.getByRole("button", { name: "Clear" }).click();
 await page.getByRole("button", { name: "Workshop lighting" }).click();
-await page.locator("#faultTool").check();
+await page.locator("#faultTamper").check();
 mark("fault");
 await page.waitForTimeout(1500);
 await page.getByRole("button", { name: "Run the desk" }).click();
@@ -58,13 +61,13 @@ await page.waitForTimeout(5000);
 
 await page.evaluate(() => window.scrollTo(0, 0));
 await page.getByRole("button", { name: "Long run voltage drop" }).click();
-await page.locator("#faultTool").uncheck();
+await page.locator("#faultTamper").uncheck();
 await page.waitForTimeout(1500);
 await page.getByRole("button", { name: "Run the desk" }).click();
 await waitForRun();
 mark("approval");
 await page.locator("#quotePanel").scrollIntoViewIfNeeded();
-await page.screenshot({ path: "/opt/cursor/artifacts/cabledesk_approval.png", fullPage: false });
+await page.screenshot({ path: "/opt/cursor/artifacts/cabledesk_approval_gate.png", fullPage: false });
 await page.waitForTimeout(5000);
 if (await page.locator("#approveBtn").isVisible()) {
   await page.getByRole("button", { name: "Approve quote" }).click();
@@ -79,7 +82,7 @@ await page.waitForTimeout(4000);
 await page.getByRole("button", { name: "Reliability" }).click();
 mark("eval");
 await page.waitForTimeout(2500);
-await page.screenshot({ path: "/opt/cursor/artifacts/cabledesk_reliability.png", fullPage: false });
+await page.screenshot({ path: "/opt/cursor/artifacts/cabledesk_reliability_metrics.png", fullPage: false });
 await page.waitForTimeout(6000);
 mark("end");
 

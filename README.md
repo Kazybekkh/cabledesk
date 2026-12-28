@@ -1,6 +1,6 @@
 # CableDesk
 
-CableDesk is an autonomous multi-agent RFQ desk for small and mid-sized electric cable manufacturers. A user pastes a messy customer request, or picks a sample. The desk extracts the specification, sizes the cable with deterministic engineering tools, prices a bill of materials, estimates lead time, and asks an independent auditor to recompute every figure. Unsafe, ambiguous, injected, or high-value work waits for a human.
+CableDesk is an autonomous multi-agent RFQ desk for small and mid-sized electric cable manufacturers. A user pastes a messy customer request, or picks a sample. A planner routes the request, intake extracts the specification, a critic checks that extraction against the source text, and engineering chooses among designs produced by deterministic tools. Costing and scheduling run in parallel. An independent auditor checks sums, margin bounds, physical limits, and source-text evidence. Unsafe, ambiguous, injected, tampered, or high-value work waits for a human.
 
 The manufacturer in this repository is fictional: **Harbour & Vale Cable Works**. Catalog items, prices, stock, and sample RFQs are synthetic. Engineering tables are simplified demo approximations, not certified design data.
 
@@ -11,13 +11,19 @@ flowchart TD
   UI[Web desk] --> API[Worker or local API]
   API --> Guard[Guardrails]
   Guard --> Orch[Orchestrator]
+  Orch --> Planner[Planner agent]
   Orch --> Intake[Intake agent]
-  Intake --> LLM[Pluggable LLM]
-  Orch --> Eng[Engineering tools]
+  Orch --> Critic[Critic agent]
+  Planner --> LLM[Pluggable LLM]
+  Intake --> LLM
+  Critic --> LLM
+  Orch --> Eng[Engineering agent and tools]
+  Eng --> LLM
   Orch --> Cost[Costing tools]
   Orch --> Sched[Scheduling tools]
+  Orch --> Commercial[Commercial agent and memory]
   Orch --> Audit[Independent auditor]
-  Audit -->|mismatch| Eng
+  Audit -->|bad figure| Cost
   Orch --> Human[Human approval]
   Orch --> Store[Durable run state and trace]
 ```
@@ -31,11 +37,14 @@ Locally, the same orchestrator runs in Node. Run state is stored as JSON files u
 | Role | What it may do | What it must not do |
 | --- | --- | --- |
 | Guard | Limit input, flag injection, rate limit | Quote a cable |
+| Planner | Route the RFQ and decide whether to compare conductors | Invent a cable size |
 | Intake | Extract structured fields from untrusted RFQ text | Invent prices or sizes |
-| Engineering | Call ampacity, voltage drop, and catalog tools | Write numbers from the model |
+| Critic | Check the extracted spec against the source text and send work back | Change a tool result |
+| Engineering | Compare tool-produced copper and aluminium candidates and explain the choice | Write ampacity, drop, or price |
 | Costing | Price the engineered BOM from the synthetic catalog | Change quantities |
 | Scheduling | Compute lead time from stock and extrusion rates | Promise a date from the model |
-| Auditor | Recompute sizing, price, and lead time and send work back | Accept a mismatched total |
+| Commercial | Write the quote note from checked figures and recall prior session quotes | Invent a total |
+| Auditor | Check independent invariants and correct a tampered figure | Accept a mismatched total |
 | Human | Approve or reject gated quotes | Be skipped for high-value or unclear work |
 
 ### Reliability
@@ -123,7 +132,7 @@ Do not deploy from this prototype unless you intend to. The steps below use free
 6. Deploy only when you choose to: `npx wrangler deploy`.
 7. Open the `workers.dev` URL printed by Wrangler.
 
-Workers AI free allocation is 10,000 Neurons per day. The configured primary model is `@cf/meta/llama-3.1-8b-instruct`, with fallback `@cf/meta/llama-3.2-3b-instruct`. Both are available on the free allocation. Some newer frontier models require a paid plan and are not used here.
+Workers AI free allocation is 10,000 Neurons per day. The configured primary model is `@cf/meta/llama-3.3-70b-instruct-fp8-fast`, because the current JSON Mode documentation lists that model as schema-capable. The fallback is `@cf/openai/gpt-oss-20b`. Current model pages list both models and both expose `response_format`. The JSON Mode supported-model list does not yet name gpt-oss-20b, so the Worker retries with `json_object` if schema mode fails. `@cf/meta/llama-3.1-8b-instruct` and `@cf/meta/llama-3.2-3b-instruct` are documented as deprecated or removed. The public demo also caps model-backed runs at 40 per UTC day and falls back to the deterministic path after that. Some frontier models require a paid plan and are not used here.
 
 No D1 database is required. Durable Object SQLite holds run state. Free-plan Durable Object storage is limited, so this desk keeps traces compact.
 
@@ -138,7 +147,7 @@ No D1 database is required. Durable Object SQLite holds run state. Free-plan Dur
 | Malformed model JSON | Retry, then deterministic extractor fallback |
 | Rate limit or timeout | Retry with backoff, then fallback model or extractor |
 | Catalog tool failure | Retry the same idempotent tool call |
-| Auditor mismatch | Send work back to the responsible step, up to two rounds |
+| Auditor mismatch | Independent invariants fail, the desk corrects a tampered total from catalog math, then rechecks |
 | Prompt injection | Flag, isolate the text, and require approval |
 | High-value total | Wait for approve or reject |
 
@@ -153,8 +162,8 @@ The harness writes measured results to `eval/results-test.json` or `eval/results
 
 Measured on this repository after the intake reconcile fix:
 
-- Deterministic test provider `cabledesk-fixture-v1`: 10/10 cases passed. This provider is not a language model.
-- Local llama.cpp with Qwen2.5-1.5B-Instruct (`qwen2.5-1.5b-instruct`): 10/10 cases passed, median latency 15063 ms, 3/3 injected faults recovered. See `eval/results.json`.
+- Deterministic test provider `cabledesk-fixture-v1`: 32/32 cases passed, field accuracy 100%, sizing accuracy 100%, fallback rate 3.125%. This provider is not a language model. See `eval/results-test.json`.
+- Local llama.cpp with Qwen2.5-1.5B-Instruct: 32/32 cases passed, median latency 26172 ms, field accuracy 100%, sizing accuracy 100%, fallback rate 0%, 5/5 fault cases recovered or corrected. See `eval/results.json`.
 
 Workers AI was not called for these measurements because this prototype was not deployed.
 
@@ -164,7 +173,7 @@ Third-party libraries, models, and APIs:
 
 - [Zod](https://zod.dev/) for schema validation
 - [Wrangler](https://developers.cloudflare.com/workers/wrangler/) and the Cloudflare Workers runtime
-- Cloudflare Workers AI, including `@cf/meta/llama-3.1-8b-instruct` and `@cf/meta/llama-3.2-3b-instruct` as the deploy-time models
+- Cloudflare Workers AI, using `@cf/meta/llama-3.3-70b-instruct-fp8-fast` with fallback `@cf/openai/gpt-oss-20b`
 - Cloudflare Durable Objects with SQLite storage
 - [llama.cpp](https://github.com/ggml-org/llama.cpp) for local inference
 - [Qwen2.5-1.5B-Instruct](https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct) GGUF weights for local development

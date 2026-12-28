@@ -143,7 +143,7 @@ export function engineerLine(input: EngineeringInput): EngineeringLine {
   const insulation: Insulation = line.insulation ?? (line.armoured ? "XLPE" : "PVC");
   if (line.insulation == null) assumptions.push(`Insulation was not stated. Demo default is ${insulation}.`);
 
-  const armoured = line.armoured ?? insulation === "XLPE";
+  const armoured = line.armoured ?? (insulation === "XLPE" && conductor === "copper");
   if (line.armoured == null) assumptions.push(`Armour was not stated. Demo default is ${armoured ? "armoured" : "unarmoured"}.`);
 
   const installation: Installation = line.installation ?? "clipped";

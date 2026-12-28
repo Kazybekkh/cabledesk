@@ -36,7 +36,8 @@
               <p class="eyebrow">Autonomous RFQ desk</p>
               <h1>Turn a messy cable request into a checked quote</h1>
             </div>
-            <p class="lede">Intake reads the request. Engineering, costing, and scheduling use deterministic tools. An independent auditor recomputes every figure. Unsafe or unclear work waits for a person.</p>
+            <p class="lede">A planner routes the request. Intake and a critic check the spec. Engineering chooses among tool-produced designs. Costing and scheduling run in parallel. An independent auditor checks invariants.</p>
+            <ol class="pipeline" id="pipeline"></ol>
           </header>
 
           <div class="grid">
@@ -52,6 +53,7 @@
                 <label><input type="checkbox" id="faultTool" /> Catalog tool fails once, then recovers</label>
                 <label><input type="checkbox" id="faultModel" /> First model reply is malformed JSON</label>
                 <label><input type="checkbox" id="faultRate" /> First model call hits a rate limit</label>
+                <label><input type="checkbox" id="faultTamper" /> Tamper the quote total so the auditor must correct it</label>
               </fieldset>
               <div class="actions">
                 <button id="runBtn" class="primary">Run the desk</button>

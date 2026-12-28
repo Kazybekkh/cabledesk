@@ -25,6 +25,82 @@ function schemaInstruction(request: ModelRequest): string {
   return `Return only JSON that matches this schema named ${request.schemaName}: ${JSON.stringify(request.jsonSchema)}`;
 }
 
+function tokenBudget(request: ModelRequest): number {
+  if (request.maxTokens) return request.maxTokens;
+  if (request.schemaName === "intake") return 900;
+  if (request.schemaName === "engineering") return 450;
+  if (request.schemaName === "commercial") return 320;
+  return 220;
+}
+
+function workersAiBody(request: ModelRequest, mode: "json_schema" | "json_object"): Record<string, unknown> {
+  return {
+    messages: request.messages,
+    temperature: 0,
+    max_tokens: tokenBudget(request),
+    response_format: mode === "json_schema"
+      ? { type: "json_schema", json_schema: request.jsonSchema }
+      : { type: "json_object" },
+  };
+}
+
+function contentText(content: unknown): string {
+  if (typeof content === "string") return content;
+  if (Array.isArray(content)) {
+    return content.map((part) => {
+      if (typeof part === "string") return part;
+      if (part && typeof part === "object" && "text" in part) return String((part as { text: unknown }).text ?? "");
+      return "";
+    }).join("");
+  }
+  if (content && typeof content === "object") return JSON.stringify(content);
+  return "";
+}
+
+/** Accept Cloudflare `{response}`, OpenAI `choices`, and reasoning `output` shapes. */
+export function workersAiText(payload: unknown): string {
+  if (typeof payload === "string") return payload;
+  if (!payload || typeof payload !== "object") return "";
+  const obj = payload as Record<string, unknown>;
+  if (typeof obj.response === "string" && obj.response.trim()) return obj.response;
+  if (obj.response && typeof obj.response === "object") return JSON.stringify(obj.response);
+  const choices = obj.choices as Array<{ message?: { content?: unknown } }> | undefined;
+  const choiceText = contentText(choices?.[0]?.message?.content);
+  if (choiceText.trim()) return choiceText;
+  if (Array.isArray(obj.output)) {
+    for (const item of obj.output) {
+      if (!item || typeof item !== "object") continue;
+      const rec = item as Record<string, unknown>;
+      if (rec.type === "reasoning") continue;
+      const nested = contentText(rec.content) || workersAiText(rec);
+      if (nested.trim()) return nested;
+    }
+  }
+  if (obj.result) return workersAiText(obj.result);
+  for (const value of Object.values(obj)) {
+    if (typeof value === "string" && value.includes("{") && value.includes("}")) return value;
+  }
+  return "";
+}
+
+async function withTimeout<T>(promise: Promise<T>, timeoutMs: number): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<T>((_, reject) => {
+        timer = setTimeout(() => reject(new ProviderError("Model request timed out", 504, true)), timeoutMs);
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+function jsonModeFailed(message: string): boolean {
+  return /json mode couldn't be met|json_schema|response_format|schema/i.test(message);
+}
+
 export class OpenAiCompatProvider implements LlmProvider {
   readonly isTestProvider = false;
 
@@ -40,28 +116,46 @@ export class OpenAiCompatProvider implements LlmProvider {
     const started = Date.now();
     const headers: Record<string, string> = {};
     if (this.apiKey) headers.authorization = `Bearer ${this.apiKey}`;
-    const response = await postJson(
-      `${this.baseUrl.replace(/\/$/, "")}/chat/completions`,
+    const endpoint = `${this.baseUrl.replace(/\/$/, "")}/chat/completions`;
+    const messages = [
+      ...request.messages,
+      { role: "system", content: schemaInstruction(request) },
+    ];
+    let response = await postJson(
+      endpoint,
       headers,
       {
         model: this.modelName,
         temperature: 0,
-        messages: [
-          ...request.messages,
-          { role: "system", content: schemaInstruction(request) },
-        ],
-        response_format: { type: "json_object" },
+        max_tokens: tokenBudget(request),
+        messages,
+        response_format: {
+          type: "json_schema",
+          json_schema: { name: request.schemaName, schema: request.jsonSchema },
+        },
       },
       request.timeoutMs,
     );
+    if (response.status === 400) {
+      response = await postJson(
+        endpoint,
+        headers,
+        {
+          model: this.modelName,
+          temperature: 0,
+          max_tokens: tokenBudget(request),
+          messages,
+          response_format: { type: "json_object" },
+        },
+        request.timeoutMs,
+      );
+    }
     if (response.status === 429) throw new ProviderError("Model rate limited", 429, true);
     if (!response.ok) {
       throw new ProviderError(`Model HTTP ${response.status}`, response.status, response.status >= 500);
     }
-    const payload = (await response.json()) as {
-      choices?: Array<{ message?: { content?: string } }>;
-    };
-    const text = payload.choices?.[0]?.message?.content;
+    const payload = await response.json();
+    const text = workersAiText(payload);
     if (!text) throw new ProviderError("Model returned an empty completion", 502, true);
     return { text, providerId: this.id, modelName: this.modelName, latencyMs: Date.now() - started };
   }
@@ -80,20 +174,23 @@ export class WorkersAiRestProvider implements LlmProvider {
 
   async complete(request: ModelRequest): Promise<ModelResponse> {
     const started = Date.now();
-    const response = await postJson(
-      `https://api.cloudflare.com/client/v4/accounts/${this.accountId}/ai/run/${this.modelName}`,
-      { authorization: `Bearer ${this.apiToken}` },
-      {
-        messages: request.messages,
-        response_format: { type: "json_schema", json_schema: request.jsonSchema },
-      },
-      request.timeoutMs,
-    );
+    const url = `https://api.cloudflare.com/client/v4/accounts/${this.accountId}/ai/run/${this.modelName}`;
+    const headers = { authorization: `Bearer ${this.apiToken}` };
+    let response = await postJson(url, headers, workersAiBody(request, "json_schema"), request.timeoutMs);
+    if (!response.ok) {
+      const detail = await response.text();
+      if (response.status === 400 || jsonModeFailed(detail)) {
+        response = await postJson(url, headers, workersAiBody(request, "json_object"), request.timeoutMs);
+      } else if (response.status === 429) {
+        throw new ProviderError("Workers AI rate limited", 429, true);
+      } else {
+        throw new ProviderError(`Workers AI HTTP ${response.status}`, response.status, response.status >= 500);
+      }
+    }
     if (response.status === 429) throw new ProviderError("Workers AI rate limited", 429, true);
     if (!response.ok) throw new ProviderError(`Workers AI HTTP ${response.status}`, response.status, response.status >= 500);
-    const payload = (await response.json()) as { result?: { response?: unknown } };
-    const raw = payload.result?.response;
-    const text = typeof raw === "string" ? raw : JSON.stringify(raw ?? {});
+    const text = workersAiText(await response.json());
+    if (!text) throw new ProviderError("Workers AI returned an empty completion", 502, true);
     return { text, providerId: this.id, modelName: this.modelName, latencyMs: Date.now() - started };
   }
 }
@@ -115,12 +212,16 @@ export class WorkersAiBindingProvider implements LlmProvider {
   async complete(request: ModelRequest): Promise<ModelResponse> {
     const started = Date.now();
     try {
-      const result = (await this.ai.run(this.modelName, {
-        messages: request.messages,
-        response_format: { type: "json_schema", json_schema: request.jsonSchema },
-      })) as { response?: unknown };
-      const raw = result?.response;
-      const text = typeof raw === "string" ? raw : JSON.stringify(raw ?? result ?? {});
+      let result: unknown;
+      try {
+        result = await withTimeout(this.ai.run(this.modelName, workersAiBody(request, "json_schema")), request.timeoutMs);
+      } catch (error) {
+        const message = error instanceof Error ? error.message : "Workers AI call failed";
+        if (!jsonModeFailed(message)) throw error;
+        result = await withTimeout(this.ai.run(this.modelName, workersAiBody(request, "json_object")), request.timeoutMs);
+      }
+      const text = workersAiText(result);
+      if (!text) throw new ProviderError("Workers AI returned an empty completion", 502, true);
       return { text, providerId: this.id, modelName: this.modelName, latencyMs: Date.now() - started };
     } catch (error) {
       const message = error instanceof Error ? error.message : "Workers AI call failed";
@@ -149,7 +250,7 @@ export class FallbackProvider implements LlmProvider {
   async complete(request: ModelRequest): Promise<ModelResponse> {
     try {
       return await this.primary.complete(request);
-    } catch (error) {
+    } catch {
       const response = await this.fallback.complete(request);
       return {
         ...response,

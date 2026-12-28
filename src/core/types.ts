@@ -132,6 +132,49 @@ export interface AuditResult {
   findings: AuditFinding[];
   recomputedTotalGbp: number;
   recomputedLeadTimeDays: number;
+  corrected: boolean;
+}
+
+export interface PlanResult {
+  route: "quote" | "escalate";
+  compareConductors: boolean;
+  reason: string;
+}
+
+export interface CriticResult {
+  accept: boolean;
+  sendBack: boolean;
+  issues: string[];
+}
+
+export interface DesignCandidate {
+  id: string;
+  lineIndex: number;
+  conductor: Conductor;
+  crossSectionMm2: number;
+  sku: string;
+  ampacityA: number;
+  voltDropPct: number;
+  estimatedMaterialGbp: number;
+  feasible: boolean;
+  note: string;
+}
+
+export interface EngineeringDecision {
+  choices: Array<{ lineIndex: number; candidateId: string; explanation: string }>;
+}
+
+export interface PriorQuote {
+  runId: string;
+  customerName: string;
+  totalGbp: number | null;
+  status: RunStatus;
+  createdAt: number;
+}
+
+export interface MemoryNote {
+  customerName: string;
+  priorQuotes: PriorQuote[];
 }
 
 export interface Quote {
@@ -163,6 +206,7 @@ export interface DemoFaults {
   malformedModelOnce?: boolean;
   rateLimitOnce?: boolean;
   modelTimeoutOnce?: boolean;
+  tamperTotalOnce?: boolean;
 }
 
 export interface RunState {
@@ -175,6 +219,16 @@ export interface RunState {
   providerLabel: string;
   modelName: string;
   faults: DemoFaults;
+  sessionId: string;
+  degraded: boolean;
+  usedFallback: boolean;
+  plan: PlanResult | null;
+  critic: CriticResult | null;
+  candidates: DesignCandidate[];
+  decision: EngineeringDecision | null;
+  memory: MemoryNote | null;
+  commercialNote: string | null;
+  pipeline: string[];
   intake: IntakeResult | null;
   engineering: EngineeringLine[] | null;
   costing: CostingResult | null;
@@ -207,6 +261,7 @@ export interface RunSummary {
   totalGbp: number | null;
   providerLabel: string;
   approvalRequired: boolean;
+  sessionId: string;
 }
 
 export interface ModelMessage {
@@ -220,6 +275,7 @@ export interface ModelRequest {
   jsonSchema: Record<string, unknown>;
   timeoutMs: number;
   idempotencyKey: string;
+  maxTokens?: number;
 }
 
 export interface ModelResponse {

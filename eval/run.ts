@@ -50,7 +50,10 @@ async function runRemote(baseUrl: string, item: EvalCase): Promise<RunState> {
     await new Promise((resolve) => setTimeout(resolve, 1000));
     const response = await fetch(`${baseUrl.replace(/\/$/, "")}/api/runs/${id}`, { headers: { cookie } });
     const state = await response.json() as RunState;
-    if (!["queued", "running"].includes(state.status)) return state;
+    if (!["queued", "running"].includes(state.status)) {
+      if (state.degraded) throw new Error(`Remote run ${id} fell back after the daily model budget was reached`);
+      return state;
+    }
   }
   throw new Error(`Remote run ${id} did not finish`);
 }
@@ -81,7 +84,16 @@ async function main() {
     const started = Date.now();
     let done: RunState;
     if (remoteUrl) {
-      done = await runRemote(remoteUrl, item);
+      try {
+        done = await runRemote(remoteUrl, item);
+      } catch (error) {
+        const message = error instanceof Error ? error.message : "Remote eval stopped";
+        if (message.includes("daily model budget")) {
+          console.error(`Stopped after ${cases.length} cases: ${message}`);
+          break;
+        }
+        throw error;
+      }
     } else {
       const provider = createProvider(process.env, item.faults ?? {});
       const state = createRun({ rfqText: item.text, provider, faults: item.faults ?? {} });
@@ -151,6 +163,9 @@ async function main() {
       sizeMm2: selected,
       expectedSizeMm2: expected,
       usedFallback: done.usedFallback,
+      degraded: done.degraded,
+      neuronsUsed: done.neuronsUsed,
+      modelName: done.modelName,
       fieldHits: finalFields.hits,
       fieldTotal: finalFields.total,
       rawFieldHits: rawFields.hits,
@@ -173,7 +188,7 @@ async function main() {
     ranAt: new Date().toISOString(),
     providerId: remoteUrl ? "remote" : probe?.id,
     providerLabel: remoteUrl ? `Deployed CableDesk at ${remoteUrl}` : probe?.label,
-    modelName: remoteUrl ? "remote" : probe?.modelName,
+    modelName: remoteUrl ? (cases.find((item) => typeof item.modelName === "string" && item.modelName)?.modelName as string | undefined) ?? "remote" : probe?.modelName,
     testProvider: remoteUrl ? false : Boolean(probe?.isTestProvider),
     smoke,
     total: cases.length,
@@ -186,7 +201,8 @@ async function main() {
     rawLlmFieldAccuracy: sum("rawFieldTotal") ? sum("rawFieldHits") / sum("rawFieldTotal") : null,
     regexFieldAccuracy: sum("regexFieldTotal") ? sum("regexFieldHits") / sum("regexFieldTotal") : null,
     sizingAccuracy: sizingCases.length ? sizingCases.filter((item) => item.sizingOk).length / sizingCases.length : null,
-    fallbackRate: cases.filter((item) => item.usedFallback).length / cases.length,
+    fallbackRate: cases.length ? cases.filter((item) => item.usedFallback).length / cases.length : 0,
+    neuronsUsed: cases.reduce((total, item) => total + (typeof item.neuronsUsed === "number" ? item.neuronsUsed : 0), 0),
     cases,
   };
   const suffix = smoke ? "results-smoke.json" : result.testProvider ? "results-test.json" : "results.json";

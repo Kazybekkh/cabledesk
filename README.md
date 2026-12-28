@@ -132,7 +132,9 @@ Do not deploy from this prototype unless you intend to. The steps below use free
 6. Deploy only when you choose to: `npx wrangler deploy`.
 7. Open the `workers.dev` URL printed by Wrangler.
 
-Workers AI free allocation is 10,000 Neurons per day. The configured primary model is `@cf/meta/llama-3.3-70b-instruct-fp8-fast`, because the current JSON Mode documentation lists that model as schema-capable. The fallback is `@cf/openai/gpt-oss-20b`. Current model pages list both models and both expose `response_format`. The JSON Mode supported-model list does not yet name gpt-oss-20b, so the Worker retries with `json_object` if schema mode fails. `@cf/meta/llama-3.1-8b-instruct` and `@cf/meta/llama-3.2-3b-instruct` are documented as deprecated or removed. The public demo tracks `usage.neurons` when Workers AI reports it, estimates neurons from token counts when that field is absent, reserves 1,500 neurons while a model-backed run is in flight, and stops new model-backed runs after 7,000 neurons in a UTC day, well under the free allocation. A 120-run daily cap remains as a second limit, high enough that the 7,000 neuron budget binds first at the measured live cost of about 107 neurons per quote. After either limit, the desk falls back to the deterministic path. Some frontier models require a paid plan and are not used here.
+The live desk is at [https://cabledesk.kazybekkhairulla.workers.dev](https://cabledesk.kazybekkhairulla.workers.dev).
+
+Workers AI free allocation is 10,000 Neurons per day. The configured primary model is `@cf/meta/llama-3.3-70b-instruct-fp8-fast`, because the current JSON Mode documentation lists that model as schema-capable. The fallback is `@cf/openai/gpt-oss-20b`. Current model pages list both models and both expose `response_format`. The JSON Mode supported-model list does not yet name gpt-oss-20b, so the Worker retries with `json_object` if schema mode fails. `@cf/meta/llama-3.1-8b-instruct` and `@cf/meta/llama-3.2-3b-instruct` are documented as deprecated or removed. The public demo tracks `usage.neurons` when Workers AI reports it, estimates neurons from token counts when that field is absent, reserves 1,500 neurons while a model-backed run is in flight, and stops new model-backed runs after 7,000 neurons in a UTC day, well under the free allocation. A 120-run daily cap remains as a second limit. After either limit, the desk falls back to the deterministic path. Some frontier models require a paid plan and are not used here.
 
 No D1 database is required. Durable Object SQLite holds run state. Free-plan Durable Object storage is limited, so this desk keeps traces compact.
 
@@ -157,7 +159,7 @@ No D1 database is required. Durable Object SQLite holds run state. Free-plan Dur
 CABLEDESK_PROVIDER=test npm run eval:smoke
 CABLEDESK_PROVIDER=test npm run eval
 CABLEDESK_PROVIDER=llama npm run eval
-CABLEDESK_EVAL_URL=https://your-worker.example npm run eval
+CABLEDESK_EVAL_URL=https://cabledesk.kazybekkhairulla.workers.dev npm run eval
 ```
 
 CI runs only the deterministic smoke test. The scored benchmark includes messy RFQs and does not have to pass every case. The harness reports raw model field accuracy, regex-only baseline accuracy, and final system field accuracy side by side. Sizing accuracy requires the independently expected size, not any larger size. The Reliability view reads `eval/results.json`. Report only the provider that actually produced a given result file.
@@ -167,9 +169,8 @@ The language model is the primary extractor. It records the stated length and un
 Measured on this repository:
 
 - Deterministic test provider `cabledesk-fixture-v1`: 33/38 cases passed. Raw field accuracy 91.1%, regex baseline 91.1%, final field accuracy 91.1%, sizing accuracy 75%. This provider is the regex extractor, not a language model. See `eval/results-test.json`.
-- Local llama.cpp with Qwen2.5-1.5B-Instruct: 37/38 cases passed, median latency 26792 ms. Raw LLM field accuracy 91.1%, regex baseline 91.1%, final field accuracy 100%, sizing accuracy 87.5%, fallback rate 0%, 5/5 fault cases recovered or corrected. The miss was `messy-reordered`, which selected 16 mm2 where the independent sizing check expected 2.5 mm2. See `eval/results.json`.
-
-Workers AI was not called for these measurements because this prototype was not deployed. After a deployment, `CABLEDESK_EVAL_URL` can score that Worker.
+- Local llama.cpp with Qwen2.5-1.5B-Instruct: 37/38 cases passed, median latency 26792 ms. Raw LLM field accuracy 91.1%, regex baseline 91.1%, final field accuracy 100%, sizing accuracy 87.5%, fallback rate 0%, 5/5 fault cases recovered or corrected. The miss was `messy-reordered`, which selected 16 mm2 where the independent sizing check expected 2.5 mm2. See `eval/results-llama.json`.
+- Live Workers AI at [https://cabledesk.kazybekkhairulla.workers.dev](https://cabledesk.kazybekkhairulla.workers.dev), model `@cf/meta/llama-3.3-70b-instruct-fp8-fast`: 37/38 cases passed, median latency 9668 ms. Raw LLM field accuracy 100%, regex baseline 91.1%, final field accuracy 100%, sizing accuracy 100%, fallback rate 0%, 4/5 fault cases recovered or corrected. The 38 cases reported 2955.59 neurons in total. The miss was `fault-rate-limit`: the quote still finished as approved, and the planner call used the fallback model `@cf/openai/gpt-oss-20b`, but the run recorded no retry event, so the harness marked the fault as not recovered. See `eval/results.json`.
 
 ## Credits
 

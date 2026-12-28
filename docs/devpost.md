@@ -30,6 +30,12 @@ The desk can quote a clear lighting request, compare designs, handle a multi-lin
 
 A useful agent system needs decisions, not only extraction. Those decisions still have to sit behind schemas, tool boundaries, budgets, and an auditor that checks invariants instead of repeating the same function call. A factory workflow also needs a human gate before a quote is released.
 
+## Live results
+
+The desk is live at [https://cabledesk.kazybekkhairulla.workers.dev](https://cabledesk.kazybekkhairulla.workers.dev). The live evaluation used Cloudflare Workers AI model `@cf/meta/llama-3.3-70b-instruct-fp8-fast`.
+
+Measured on that deployment: 37/38 cases passed, median latency 9668 ms. Raw model field accuracy 100%, regex baseline 91.1%, final field accuracy 100%, sizing accuracy 100%, fallback rate 0%, and 4/5 fault cases recovered or corrected. The 38 cases reported 2955.59 neurons in total. The miss was `fault-rate-limit`: the quote finished as approved after the planner call used fallback model `@cf/openai/gpt-oss-20b`, but the harness requires a retry event and marked that fault as not recovered.
+
 ## What's next
 
-Next I would deploy the Worker to my Cloudflare account and measure Workers AI on the same evaluation set. I would also add a customer PDF quote and let a manufacturer load its own certified tables under its control.
+A customer PDF quote, and a way for a manufacturer to load its own certified tables under its control.

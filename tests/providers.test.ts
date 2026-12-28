@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { workersAiText } from "../src/core/providers/http";
+import { estimateNeurons, workersAiNeurons, workersAiText } from "../src/core/providers/http";
 import { proseProblems } from "../src/core/prose";
 import { normalizeIntake } from "../src/core/schema";
 import { lengthToMetres } from "../src/core/units";
@@ -40,6 +40,12 @@ describe("Workers AI response shapes", () => {
 
   it("unwraps a REST result envelope", () => {
     expect(workersAiText({ success: true, result: { response: "{\"route\":\"escalate\"}" } })).toContain("escalate");
+  });
+
+  it("reads reported neurons and estimates them from token counts when neurons are absent", () => {
+    expect(workersAiNeurons({ usage: { neurons: 12.5 } })).toBe(12.5);
+    expect(workersAiNeurons({ result: { usage: { prompt_tokens: 1000, completion_tokens: 100 } } }, "@cf/meta/llama-3.3-70b-instruct-fp8-fast"))
+      .toBeCloseTo(estimateNeurons("@cf/meta/llama-3.3-70b-instruct-fp8-fast", 1000, 100), 6);
   });
 });
 

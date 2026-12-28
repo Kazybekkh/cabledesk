@@ -45,13 +45,44 @@ function workersAiBody(request: ModelRequest, mode: "json_schema" | "json_object
   };
 }
 
-export function workersAiNeurons(payload: unknown): number | undefined {
+const NEURON_RATES = {
+  llama: { input: 26668, output: 204805 },
+  gptOss: { input: 18182, output: 27273 },
+} as const;
+
+function neuronRates(modelName: string): { input: number; output: number } {
+  return /gpt-oss/i.test(modelName) ? NEURON_RATES.gptOss : NEURON_RATES.llama;
+}
+
+function usageRecord(payload: unknown): Record<string, unknown> | undefined {
   if (!payload || typeof payload !== "object") return undefined;
   const obj = payload as Record<string, unknown>;
-  const usage = obj.usage as Record<string, unknown> | undefined;
-  if (typeof usage?.neurons === "number") return usage.neurons;
-  if (obj.result) return workersAiNeurons(obj.result);
+  if (obj.usage && typeof obj.usage === "object") return obj.usage as Record<string, unknown>;
+  if (obj.result) return usageRecord(obj.result);
   return undefined;
+}
+
+export function estimateNeurons(modelName: string, promptTokens: number, completionTokens: number): number {
+  const rates = neuronRates(modelName);
+  return (promptTokens * rates.input + completionTokens * rates.output) / 1_000_000;
+}
+
+export function estimateNeuronsFromText(modelName: string, prompt: string, completion: string): number {
+  return estimateNeurons(modelName, Math.ceil(prompt.length / 3), Math.ceil(completion.length / 3));
+}
+
+export function workersAiNeurons(payload: unknown, modelName = ""): number | undefined {
+  const usage = usageRecord(payload);
+  if (!usage) return undefined;
+  if (typeof usage.neurons === "number") return usage.neurons;
+  const promptTokens = typeof usage.prompt_tokens === "number" ? usage.prompt_tokens : undefined;
+  const completionTokens = typeof usage.completion_tokens === "number" ? usage.completion_tokens : undefined;
+  if (promptTokens == null && completionTokens == null) return undefined;
+  return estimateNeurons(modelName, promptTokens ?? 0, completionTokens ?? 0);
+}
+
+function requestPromptText(request: ModelRequest): string {
+  return `${request.messages.map((message) => message.content).join("\n")}\n${JSON.stringify(request.jsonSchema)}`;
 }
 
 function contentText(content: unknown): string {
@@ -203,7 +234,13 @@ export class WorkersAiRestProvider implements LlmProvider {
     const payload = await response.json();
     const text = workersAiText(payload);
     if (!text) throw new ProviderError("Workers AI returned an empty completion", 502, true);
-    return { text, providerId: this.id, modelName: this.modelName, latencyMs: Date.now() - started, neurons: workersAiNeurons(payload) };
+    return {
+      text,
+      providerId: this.id,
+      modelName: this.modelName,
+      latencyMs: Date.now() - started,
+      neurons: workersAiNeurons(payload, this.modelName) ?? estimateNeuronsFromText(this.modelName, requestPromptText(request), text),
+    };
   }
 }
 
@@ -234,7 +271,13 @@ export class WorkersAiBindingProvider implements LlmProvider {
       }
       const text = workersAiText(result);
       if (!text) throw new ProviderError("Workers AI returned an empty completion", 502, true);
-      return { text, providerId: this.id, modelName: this.modelName, latencyMs: Date.now() - started, neurons: workersAiNeurons(result) };
+      return {
+        text,
+        providerId: this.id,
+        modelName: this.modelName,
+        latencyMs: Date.now() - started,
+        neurons: workersAiNeurons(result, this.modelName) ?? estimateNeuronsFromText(this.modelName, requestPromptText(request), text),
+      };
     } catch (error) {
       const message = error instanceof Error ? error.message : "Workers AI call failed";
       const retryable = /429|rate|timeout|temporar/i.test(message);

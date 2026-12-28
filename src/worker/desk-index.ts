@@ -5,6 +5,7 @@ import { STANDARDS_NOTE } from "../core/standards";
 import {
   DAILY_NEURON_LIMIT,
   DAILY_RUN_LIMIT,
+  NEURON_RESERVATION,
   RUN_TTL_MS,
   newSessionId,
   parseRunBody,
@@ -110,11 +111,17 @@ export class DeskIndex extends DurableObject<Env> {
         return respond({ error: error instanceof Error ? error.message : "Invalid request body." }, 400);
       }
       const degraded = !this.hasNeuronBudget();
+      if (!degraded) this.reserveRun();
       const id = `run_${crypto.randomUUID()}`;
       const stub = this.env.RUNS.getByName(id);
-      const created = await stub.start(id, parsed.text, parsed.faults, session.id, degraded);
-      this.upsert(created);
-      return respond({ id, status: created.status, degraded }, 202);
+      try {
+        const created = await stub.start(id, parsed.text, parsed.faults, session.id, degraded);
+        this.upsert(created);
+        return respond({ id, status: created.status, degraded }, 202);
+      } catch (error) {
+        if (!degraded) await this.settleNeurons(0);
+        throw error;
+      }
     }
 
     const runMatch = url.pathname.match(/^\/api\/runs\/([^/]+)(?:\/(events|decision))?$/);
@@ -225,15 +232,26 @@ export class DeskIndex extends DurableObject<Env> {
     return true;
   }
 
-  async addNeurons(neurons: number): Promise<void> {
-    if (neurons <= 0) return;
+  async settleNeurons(actual: number): Promise<void> {
+    const day = new Date().toISOString().slice(0, 10);
+    const row = this.ctx.storage.sql.exec<{ count: number; neurons: number }>("SELECT count, neurons FROM budget WHERE day = ?", day).toArray()[0];
+    const next = Math.max(0, (row?.neurons ?? 0) - NEURON_RESERVATION + Math.max(0, actual));
+    this.ctx.storage.sql.exec(
+      "INSERT OR REPLACE INTO budget (day, count, neurons) VALUES (?, ?, ?)",
+      day,
+      row?.count ?? 0,
+      next,
+    );
+  }
+
+  private reserveRun(): void {
     const day = new Date().toISOString().slice(0, 10);
     const row = this.ctx.storage.sql.exec<{ count: number; neurons: number }>("SELECT count, neurons FROM budget WHERE day = ?", day).toArray()[0];
     this.ctx.storage.sql.exec(
       "INSERT OR REPLACE INTO budget (day, count, neurons) VALUES (?, ?, ?)",
       day,
       (row?.count ?? 0) + 1,
-      (row?.neurons ?? 0) + neurons,
+      (row?.neurons ?? 0) + NEURON_RESERVATION,
     );
   }
 

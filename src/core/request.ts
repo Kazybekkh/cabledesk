@@ -5,6 +5,8 @@ export const SESSION_COOKIE = "cabledesk_session";
 export const RUN_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 export const DAILY_RUN_LIMIT = 40;
 export const DAILY_NEURON_LIMIT = 7000;
+/** Held against the daily neuron cap while a model-backed run is in flight. */
+export const NEURON_RESERVATION = 1500;
 
 export function newSessionId(): string {
   return `ses_${crypto.randomUUID()}`;

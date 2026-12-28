@@ -64,10 +64,15 @@ export class RunObject extends DurableObject<Env> {
         await this.env.DESK.getByName("desk").remember(this.summary(next));
       },
     });
-    const done = await orchestrator.execute(state);
-    await this.write(done);
-    await this.env.DESK.getByName("desk").remember(this.summary(done));
-    if (!done.degraded) await this.env.DESK.getByName("desk").addNeurons(done.neuronsUsed);
+    try {
+      const done = await orchestrator.execute(state);
+      await this.write(done);
+      await this.env.DESK.getByName("desk").remember(this.summary(done));
+      if (!done.degraded) await this.env.DESK.getByName("desk").settleNeurons(done.neuronsUsed);
+    } catch (error) {
+      if (!state.degraded) await this.env.DESK.getByName("desk").settleNeurons(state.neuronsUsed);
+      throw error;
+    }
   }
 
   async fetch(request: Request): Promise<Response> {

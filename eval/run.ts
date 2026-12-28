@@ -32,11 +32,17 @@ function fieldScore(intake: IntakeResult | null | undefined, item: EvalCase): { 
 }
 
 async function runRemote(baseUrl: string, item: EvalCase): Promise<RunState> {
-  const created = await fetch(`${baseUrl.replace(/\/$/, "")}/api/runs`, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ text: item.text, faults: item.faults ?? {} }),
-  });
+  let created: Response | null = null;
+  for (let attempt = 0; attempt < 8; attempt += 1) {
+    created = await fetch(`${baseUrl.replace(/\/$/, "")}/api/runs`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ text: item.text, faults: item.faults ?? {} }),
+    });
+    if (created.status !== 429) break;
+    await new Promise((resolve) => setTimeout(resolve, 30_000));
+  }
+  if (!created) throw new Error("Remote run failed: no response");
   const cookie = created.headers.get("set-cookie") ?? "";
   if (!created.ok) throw new Error(`Remote run failed: ${created.status}`);
   const { id } = await created.json() as { id: string };

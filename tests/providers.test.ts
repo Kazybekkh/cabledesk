@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { estimateNeurons, workersAiNeurons, workersAiText } from "../src/core/providers/http";
 import { proseProblems } from "../src/core/prose";
-import { normalizeIntake } from "../src/core/schema";
+import { engineeringDecisionJsonSchema, normalizeEngineeringDecision, normalizeIntake } from "../src/core/schema";
 import { lengthToMetres } from "../src/core/units";
 
 describe("Workers AI response shapes", () => {
@@ -82,6 +82,21 @@ describe("intake normalization", () => {
   it("converts stated kilometres and feet to metres in code", () => {
     expect(lengthToMetres(0.5, "km")).toBe(500);
     expect(lengthToMetres(130, "ft")).toBe(39.624);
+  });
+
+  it("requires a non-empty engineering choices array and accepts a single choice object", () => {
+    expect(engineeringDecisionJsonSchema.properties.choices.minItems).toBe(1);
+    expect(normalizeEngineeringDecision({
+      lineIndex: 0,
+      candidateId: "0:copper:2.5",
+      explanation: "Selected the feasible copper design produced by the sizing tools.",
+    })).toEqual({
+      choices: [{
+        lineIndex: 0,
+        candidateId: "0:copper:2.5",
+        explanation: "Selected the feasible copper design produced by the sizing tools.",
+      }],
+    });
   });
 
   it("rejects a quote note that uses the wrong unit", () => {

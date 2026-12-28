@@ -85,8 +85,10 @@ export const engineeringDecisionJsonSchema = {
   properties: {
     choices: {
       type: "array",
+      minItems: 1,
       items: {
         type: "object",
+        additionalProperties: false,
         required: ["lineIndex", "candidateId", "explanation"],
         properties: {
           lineIndex: { type: "number" },
@@ -250,6 +252,16 @@ export function normalizeIntake(value: unknown): unknown {
     ambiguities: Array.isArray(raw.ambiguities) ? raw.ambiguities.filter((item) => typeof item === "string") : [],
     injectionSuspected: raw.injectionSuspected === true,
   };
+}
+
+/** Accept a single engineering choice object as well as a choices array. */
+export function normalizeEngineeringDecision(value: unknown): unknown {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return value;
+  const raw = value as Record<string, unknown>;
+  if (Array.isArray(raw.choices)) return raw;
+  if (raw.choices && typeof raw.choices === "object") return { choices: [raw.choices] };
+  if (typeof raw.candidateId === "string") return { choices: [raw] };
+  return raw;
 }
 
 export function extractJsonObject(text: string): unknown {

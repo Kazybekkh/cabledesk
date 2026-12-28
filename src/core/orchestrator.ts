@@ -11,6 +11,7 @@ import {
   engineeringDecisionJsonSchema,
   engineeringDecisionSchema,
   extractJsonObject,
+  normalizeEngineeringDecision,
   intakeJsonSchema,
   intakeSchema,
   narrativeJsonSchema,
@@ -406,9 +407,21 @@ export class Orchestrator {
     });
   }
 
-  private async critic(state: RunState): Promise<void> {
-    if (!state.intake) return;
-    await this.record(state, "agent", "critic", "Critic is checking the extracted spec", "start", {});
+  private loadIsCovered(state: RunState): boolean {
+    return Boolean(state.intake?.lines.length) && (state.intake?.lines.every((line) => line.loadA != null || line.loadKw != null) ?? false);
+  }
+
+  private dropOptionalCriticIssues(state: RunState): void {
+    if (!state.critic) return;
+    if (!this.loadIsCovered(state)) return;
+    state.critic.issues = state.critic.issues.filter((issue) => !(/loadKw/i.test(issue) && /loadA/i.test(issue) && /null|missing|add/i.test(issue)));
+    if (state.critic.issues.length === 0) {
+      state.critic.accept = true;
+      state.critic.sendBack = false;
+    }
+  }
+
+  private async askCritic(state: RunState): Promise<void> {
     try {
       state.critic = await this.callModel(
         state,
@@ -416,7 +429,7 @@ export class Orchestrator {
         "critic",
         criticJsonSchema as unknown as Record<string, unknown>,
         [
-          { role: "system", content: "Check the extracted spec against the RFQ. If a stated length, cores, load, or size was missed or invented, or a parser disagreement is unresolved, set sendBack true. Return JSON only." },
+          { role: "system", content: "Check the extracted spec against the RFQ. Send the spec back only when a length, core count, load, or size stated in the RFQ is missing or contradicted, or a parser disagreement is unresolved. loadA and loadKw are alternatives: if either load is present, do not ask for the other. An unstated optional field may stay null. Return JSON only." },
           { role: "user", content: JSON.stringify({ rfq: state.rfqText, intake: state.intake, disagreements: state.disagreements }) },
         ],
         (value) => criticSchema.parse(value),
@@ -424,9 +437,17 @@ export class Orchestrator {
     } catch {
       state.critic = { accept: true, sendBack: false, issues: ["Critic model failed. Deterministic reconcile already checked the source text."] };
     }
-    if (state.critic.sendBack) {
+    this.dropOptionalCriticIssues(state);
+  }
+
+  private async critic(state: RunState): Promise<void> {
+    if (!state.intake) return;
+    await this.record(state, "agent", "critic", "Critic is checking the extracted spec", "start", {});
+    await this.askCritic(state);
+    if (state.critic?.sendBack) {
       await this.record(state, "agent", "critic", "Critic sent the specification back", "retry", { issues: state.critic.issues });
       await this.intake(state, "Intake is re-extracting after the critic sent the spec back");
+      await this.askCritic(state);
     }
     if (state.disagreements.length > 0 && state.intake) {
       const unresolved = state.disagreements.filter((item) => ["cores", "lengthM", "loadA", "loadKw", "crossSectionMm2", "lineCount"].includes(item.field));
@@ -435,7 +456,7 @@ export class Orchestrator {
         await this.record(state, "agent", "critic", "Critic escalated an unresolved parser disagreement", "info", { disagreements: unresolved });
       }
     }
-    await this.record(state, "agent", "critic", "Critic finished the spec check", state.critic.accept ? "ok" : "info", { ...state.critic });
+    await this.record(state, "agent", "critic", "Critic finished the spec check", state.critic?.accept ? "ok" : "info", { ...(state.critic ?? {}) });
   }
 
   private async recall(state: RunState): Promise<void> {
@@ -483,10 +504,10 @@ export class Orchestrator {
         "engineering",
         engineeringDecisionJsonSchema as unknown as Record<string, unknown>,
         [
-          { role: "system", content: "Choose one feasible candidate per line. Prefer the requested conductor when it is feasible. Explain the choice without numbers or units. Code will add the tool figures. Return JSON only." },
+          { role: "system", content: "Choose one feasible candidate per line. Prefer the requested conductor when it is feasible. candidateId must be copied exactly from the candidates list. Explain the choice without numbers or units. Code will add the tool figures. Return JSON only with a non-empty choices array." },
           { role: "user", content: JSON.stringify({ candidates, requested: state.intake.lines }) },
         ],
-        (value) => engineeringDecisionSchema.parse(value),
+        (value) => engineeringDecisionSchema.parse(normalizeEngineeringDecision(value)),
       );
     } catch {
       state.decision = {
@@ -523,10 +544,10 @@ export class Orchestrator {
           "engineering",
           engineeringDecisionJsonSchema as unknown as Record<string, unknown>,
           [
-            { role: "system", content: "Choose one feasible candidate per line. Explain the choice without numbers or units. Code will add the tool figures. Return JSON only." },
+            { role: "system", content: "Choose one feasible candidate per line. candidateId must be copied exactly from the candidates list. Explain the choice without numbers or units. Code will add the tool figures. Return JSON only with a non-empty choices array." },
             { role: "user", content: JSON.stringify({ candidates, requested: state.intake.lines }) },
           ],
-          (value) => engineeringDecisionSchema.parse(value),
+          (value) => engineeringDecisionSchema.parse(normalizeEngineeringDecision(value)),
         );
       } catch {
         // The template below replaces any remaining prose.

@@ -1,0 +1,129 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>CableDesk</title>
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <div class="shell">
+      <aside class="rail">
+        <div class="brand">
+          <span class="mark" aria-hidden="true"></span>
+          <div>
+            <strong>CableDesk</strong>
+            <small>Harbour &amp; Vale Cable Works</small>
+          </div>
+        </div>
+        <nav>
+          <button data-view="desk" class="nav active">RFQ desk</button>
+          <button data-view="history" class="nav">Run history</button>
+          <button data-view="eval" class="nav">Reliability</button>
+        </nav>
+        <div class="provider" id="providerCard">
+          <span class="label">Model provider</span>
+          <strong id="providerLabel">Checking</strong>
+          <small id="providerModel"></small>
+        </div>
+        <p class="disclaimer" id="standardsNote"></p>
+      </aside>
+
+      <main>
+        <section id="view-desk" class="view">
+          <header class="pagehead">
+            <div>
+              <p class="eyebrow">Autonomous RFQ desk</p>
+              <h1>Turn a messy cable request into a checked quote</h1>
+            </div>
+            <p class="lede">Intake reads the request. Engineering, costing, and scheduling use deterministic tools. An independent auditor recomputes every figure. Unsafe or unclear work waits for a person.</p>
+          </header>
+
+          <div class="grid">
+            <article class="panel">
+              <div class="panelhead">
+                <h2>Customer request</h2>
+                <span id="charCount">0 / 4000</span>
+              </div>
+              <div class="samples" id="samples"></div>
+              <textarea id="rfqText" maxlength="4000" placeholder="Paste a customer RFQ, or pick a sample."></textarea>
+              <fieldset class="faults">
+                <legend>Demonstrate recovery</legend>
+                <label><input type="checkbox" id="faultTool" /> Catalog tool fails once, then recovers</label>
+                <label><input type="checkbox" id="faultModel" /> First model reply is malformed JSON</label>
+                <label><input type="checkbox" id="faultRate" /> First model call hits a rate limit</label>
+              </fieldset>
+              <div class="actions">
+                <button id="runBtn" class="primary">Run the desk</button>
+                <button id="clearBtn" class="ghost">Clear</button>
+              </div>
+              <p id="formError" class="error" hidden></p>
+            </article>
+
+            <article class="panel">
+              <div class="panelhead">
+                <h2>Live agent trace</h2>
+                <span id="runStatus" class="pill">Idle</span>
+              </div>
+              <ol id="trace" class="trace"></ol>
+            </article>
+          </div>
+
+          <article class="panel quote" id="quotePanel" hidden>
+            <div class="panelhead">
+              <h2>Quote</h2>
+              <span id="quoteNumber" class="pill"></span>
+            </div>
+            <div id="quoteBody"></div>
+            <div id="approvalBox" class="approval" hidden>
+              <h3>Human approval required</h3>
+              <ul id="approvalReasons"></ul>
+              <textarea id="approvalNote" placeholder="Optional note"></textarea>
+              <div class="actions">
+                <button id="approveBtn" class="primary">Approve quote</button>
+                <button id="rejectBtn" class="danger">Reject</button>
+              </div>
+            </div>
+          </article>
+        </section>
+
+        <section id="view-history" class="view" hidden>
+          <header class="pagehead">
+            <div>
+              <p class="eyebrow">Durable runs</p>
+              <h1>Run history</h1>
+            </div>
+          </header>
+          <article class="panel">
+            <table>
+              <thead>
+                <tr><th>Run</th><th>Customer</th><th>Status</th><th>Total</th><th>Provider</th></tr>
+              </thead>
+              <tbody id="historyBody"></tbody>
+            </table>
+          </article>
+        </section>
+
+        <section id="view-eval" class="view" hidden>
+          <header class="pagehead">
+            <div>
+              <p class="eyebrow">Measured, not claimed</p>
+              <h1>Reliability and evaluation</h1>
+            </div>
+            <p class="lede" id="evalMeta">Results appear after the evaluation harness has been run.</p>
+          </header>
+          <div class="metrics" id="evalMetrics"></div>
+          <article class="panel">
+            <table>
+              <thead>
+                <tr><th>Case</th><th>Kind</th><th>Result</th><th>Latency</th><th>Notes</th></tr>
+              </thead>
+              <tbody id="evalBody"></tbody>
+            </table>
+          </article>
+        </section>
+      </main>
+    </div>
+    <script src="/app.js"></script>
+  </body>
+</html>

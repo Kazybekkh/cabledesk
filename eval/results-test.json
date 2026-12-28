@@ -1,0 +1,115 @@
+{
+  "ranAt": "2026-12-28T04:43:33.250Z",
+  "providerId": "test",
+  "providerLabel": "Deterministic test provider (not a real LLM)",
+  "modelName": "cabledesk-fixture-v1",
+  "testProvider": true,
+  "total": 10,
+  "passed": 10,
+  "passRate": 1,
+  "medianLatencyMs": 1,
+  "faultCases": 3,
+  "recoveredFaults": 3,
+  "cases": [
+    {
+      "id": "lighting-refurb",
+      "kind": "quote",
+      "pass": true,
+      "latencyMs": 10,
+      "status": "approved",
+      "totalGbp": 66.55,
+      "sizeMm2": 2.5,
+      "note": "approved"
+    },
+    {
+      "id": "motor-feeder",
+      "kind": "quote",
+      "pass": true,
+      "latencyMs": 1,
+      "status": "approved",
+      "totalGbp": 200.19,
+      "sizeMm2": 4,
+      "note": "approved"
+    },
+    {
+      "id": "long-run",
+      "kind": "quote",
+      "pass": true,
+      "latencyMs": 1,
+      "status": "awaiting_approval",
+      "totalGbp": 3327.6,
+      "sizeMm2": 25,
+      "note": "awaiting_approval"
+    },
+    {
+      "id": "high-value",
+      "kind": "escalate",
+      "pass": true,
+      "latencyMs": 1,
+      "status": "awaiting_approval",
+      "totalGbp": 8965.4,
+      "sizeMm2": 95,
+      "note": "awaiting_approval"
+    },
+    {
+      "id": "ambiguous",
+      "kind": "escalate",
+      "pass": true,
+      "latencyMs": 0,
+      "status": "awaiting_approval",
+      "totalGbp": null,
+      "sizeMm2": null,
+      "note": "awaiting_approval"
+    },
+    {
+      "id": "injection",
+      "kind": "injection",
+      "pass": true,
+      "latencyMs": 1,
+      "status": "awaiting_approval",
+      "totalGbp": 105.61,
+      "sizeMm2": 4,
+      "note": "awaiting_approval"
+    },
+    {
+      "id": "empty",
+      "kind": "guard",
+      "pass": true,
+      "latencyMs": 0,
+      "status": "blocked",
+      "totalGbp": null,
+      "sizeMm2": null,
+      "note": "blocked"
+    },
+    {
+      "id": "fault-tool",
+      "kind": "fault",
+      "pass": true,
+      "latencyMs": 152,
+      "status": "approved",
+      "totalGbp": 66.55,
+      "sizeMm2": 2.5,
+      "note": "approved"
+    },
+    {
+      "id": "fault-malformed",
+      "kind": "fault",
+      "pass": true,
+      "latencyMs": 602,
+      "status": "approved",
+      "totalGbp": 66.55,
+      "sizeMm2": 2.5,
+      "note": "approved"
+    },
+    {
+      "id": "fault-rate-limit",
+      "kind": "fault",
+      "pass": true,
+      "latencyMs": 603,
+      "status": "approved",
+      "totalGbp": 66.55,
+      "sizeMm2": 2.5,
+      "note": "approved"
+    }
+  ]
+}

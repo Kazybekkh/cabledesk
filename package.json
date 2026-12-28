@@ -1,0 +1,31 @@
+{
+  "name": "cabledesk",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Autonomous multi-agent RFQ desk for small and mid-sized electric cable manufacturers",
+  "type": "module",
+  "scripts": {
+    "dev": "tsx src/local/server.ts",
+    "dev:worker": "wrangler dev",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "typecheck": "wrangler types && node scripts/strip-generated-dashes.mjs && tsc --noEmit",
+    "eval": "tsx eval/run.ts",
+    "build": "wrangler deploy --dry-run --outdir dist",
+    "types": "wrangler types"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "dependencies": {
+    "@types/node": "^26.6.12",
+    "tsx": "^4.23.16",
+    "typescript": "^7.1.2",
+    "vitest": "^5.1.2",
+    "wrangler": "^4.177.0",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "playwright": "^1.66.1"
+  }
+}

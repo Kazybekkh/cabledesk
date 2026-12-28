@@ -1,0 +1,86 @@
+import type { Conductor, Insulation, IntakeResult, Installation, Phases, RfqLine } from "./types";
+
+function num(match: RegExpMatchArray | null, index = 1): number | null {
+  if (!match?.[index]) return null;
+  const value = Number(match[index]);
+  return Number.isFinite(value) ? value : null;
+}
+
+function detectConductor(text: string): Conductor | null {
+  if (/\balumin(?:ium|um)\b/i.test(text)) return "aluminium";
+  if (/\bcopper\b/i.test(text)) return "copper";
+  return null;
+}
+
+function detectInsulation(text: string): Insulation | null {
+  if (/\blszh\b|\blow smoke\b/i.test(text)) return "LSZH";
+  if (/\bxlpe\b/i.test(text)) return "XLPE";
+  if (/\bpvc\b/i.test(text)) return "PVC";
+  return null;
+}
+
+function detectInstallation(text: string): Installation | null {
+  if (/\btray\b/i.test(text)) return "tray";
+  if (/\bduct\b|\bin conduit\b/i.test(text)) return "duct";
+  if (/\bclipped\b/i.test(text)) return "clipped";
+  return null;
+}
+
+/**
+ * Deterministic extractor used by the test provider and as a last-resort
+ * fallback when a model cannot produce schema-valid intake JSON.
+ */
+export function extractIntakeDeterministic(text: string): IntakeResult {
+  const cores = num(text.match(/(\d+)\s*cores?\b/i));
+  const size = num(text.match(/(\d+(?:\.\d+)?)\s*(?:mm2|mm²|sq\.?\s*mm)/i));
+  const length = num(text.match(/(\d+(?:\.\d+)?)\s*(?:m|metres|meters)\b/i));
+  const voltage = num(text.match(/(\d+(?:\.\d+)?)\s*v(?:olts?)?\b/i));
+  const loadA = num(text.match(/(\d+(?:\.\d+)?)\s*a(?:mps?)?\b/i));
+  const loadKw = num(text.match(/(\d+(?:\.\d+)?)\s*kw\b/i));
+  const pf = num(text.match(/power factor\s*(\d+(?:\.\d+)?)/i));
+  const ambient = num(text.match(/ambient\s*(\d+(?:\.\d+)?)/i));
+  const drop = num(text.match(/(?:volt(?:age)? drop|drop)[^\d%]{0,24}(\d+(?:\.\d+)?)\s*(?:percent|%)/i));
+  const phases: Phases | null = /three[\s-]*phase|3[\s-]*phase|3ph/i.test(text)
+    ? 3
+    : /single[\s-]*phase|1[\s-]*phase|1ph/i.test(text)
+      ? 1
+      : null;
+  const armoured = /\bunarmou?red\b/i.test(text) ? false : /\barmou?red\b|\bswa\b/i.test(text) ? true : null;
+  const customer = text.match(/customer:\s*([^.]+)/i)?.[1]?.trim()
+    ?? text.match(/this is [A-Z][a-z]+ [A-Z][a-z]+ at ([^.]+)/)?.[1]?.trim()
+    ?? null;
+  const projectRef = text.match(/\b(?:ref|project)\s+([A-Z]{1,5}-?\d+[A-Z0-9-]*)/i)?.[1] ?? null;
+
+  const ambiguities: string[] = [];
+  if (length == null) ambiguities.push("Cable length is missing.");
+  if (cores == null) ambiguities.push("Core count is missing.");
+  if (loadA == null && loadKw == null) ambiguities.push("Load current or power is missing.");
+  if (size == null && loadA == null && loadKw == null) ambiguities.push("Neither cable size nor load is stated.");
+
+  const line: RfqLine = {
+    description: text.slice(0, 180),
+    cores,
+    crossSectionMm2: size,
+    lengthM: length,
+    voltageV: voltage,
+    phases,
+    loadKw,
+    loadA,
+    powerFactor: pf,
+    conductor: detectConductor(text),
+    insulation: detectInsulation(text),
+    armoured,
+    installation: detectInstallation(text),
+    ambientC: ambient,
+    maxVoltDropPct: drop,
+  };
+
+  return {
+    customerName: customer,
+    projectRef,
+    lines: [line],
+    notes: null,
+    ambiguities,
+    injectionSuspected: false,
+  };
+}

@@ -11,6 +11,21 @@ describe("Workers AI response shapes", () => {
     expect(workersAiText({ choices: [{ message: { content: "{\"accept\":true}" } }] })).toBe("{\"accept\":true}");
   });
 
+  it("prefers choices content when Llama also returns a response object", () => {
+    const text = workersAiText({
+      response: { route: "escalate" },
+      choices: [{ message: { content: "{\"route\":\"quote\"}" } }],
+    });
+    expect(text).toContain("quote");
+  });
+
+  it("reads gpt-oss content and ignores reasoning fields", () => {
+    const text = workersAiText({
+      choices: [{ message: { content: "{\"cores\":3}", reasoning: "thinking about cores", reasoning_content: "thinking about cores" } }],
+    });
+    expect(text).toBe("{\"cores\":3}");
+  });
+
   it("reads a reasoning output array and ignores the reasoning item", () => {
     const text = workersAiText({
       output: [

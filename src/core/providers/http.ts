@@ -25,23 +25,33 @@ function schemaInstruction(request: ModelRequest): string {
   return `Return only JSON that matches this schema named ${request.schemaName}: ${JSON.stringify(request.jsonSchema)}`;
 }
 
-function tokenBudget(request: ModelRequest): number {
+function tokenBudget(request: ModelRequest, modelName = ""): number {
   if (request.maxTokens) return request.maxTokens;
-  if (request.schemaName === "intake") return 900;
-  if (request.schemaName === "engineering") return 450;
-  if (request.schemaName === "commercial") return 320;
-  return 220;
+  const reasoning = /gpt-oss/i.test(modelName);
+  if (request.schemaName === "intake") return reasoning ? 1800 : 700;
+  if (request.schemaName === "engineering") return reasoning ? 1200 : 360;
+  if (request.schemaName === "commercial") return reasoning ? 900 : 280;
+  return reasoning ? 700 : 180;
 }
 
-function workersAiBody(request: ModelRequest, mode: "json_schema" | "json_object"): Record<string, unknown> {
+function workersAiBody(request: ModelRequest, mode: "json_schema" | "json_object", modelName = ""): Record<string, unknown> {
   return {
     messages: request.messages,
     temperature: 0,
-    max_tokens: tokenBudget(request),
+    max_tokens: tokenBudget(request, modelName),
     response_format: mode === "json_schema"
       ? { type: "json_schema", json_schema: request.jsonSchema }
       : { type: "json_object" },
   };
+}
+
+export function workersAiNeurons(payload: unknown): number | undefined {
+  if (!payload || typeof payload !== "object") return undefined;
+  const obj = payload as Record<string, unknown>;
+  const usage = obj.usage as Record<string, unknown> | undefined;
+  if (typeof usage?.neurons === "number") return usage.neurons;
+  if (obj.result) return workersAiNeurons(obj.result);
+  return undefined;
 }
 
 function contentText(content: unknown): string {
@@ -62,11 +72,11 @@ export function workersAiText(payload: unknown): string {
   if (typeof payload === "string") return payload;
   if (!payload || typeof payload !== "object") return "";
   const obj = payload as Record<string, unknown>;
-  if (typeof obj.response === "string" && obj.response.trim()) return obj.response;
-  if (obj.response && typeof obj.response === "object") return JSON.stringify(obj.response);
-  const choices = obj.choices as Array<{ message?: { content?: unknown } }> | undefined;
+  const choices = obj.choices as Array<{ message?: { content?: unknown; reasoning?: unknown; reasoning_content?: unknown } }> | undefined;
   const choiceText = contentText(choices?.[0]?.message?.content);
   if (choiceText.trim()) return choiceText;
+  if (typeof obj.response === "string" && obj.response.trim()) return obj.response;
+  if (obj.response && typeof obj.response === "object") return JSON.stringify(obj.response);
   if (Array.isArray(obj.output)) {
     for (const item of obj.output) {
       if (!item || typeof item !== "object") continue;
@@ -77,7 +87,8 @@ export function workersAiText(payload: unknown): string {
     }
   }
   if (obj.result) return workersAiText(obj.result);
-  for (const value of Object.values(obj)) {
+  for (const [key, value] of Object.entries(obj)) {
+    if (key === "reasoning" || key === "reasoning_content") continue;
     if (typeof value === "string" && value.includes("{") && value.includes("}")) return value;
   }
   return "";
@@ -127,7 +138,7 @@ export class OpenAiCompatProvider implements LlmProvider {
       {
         model: this.modelName,
         temperature: 0,
-        max_tokens: tokenBudget(request),
+        max_tokens: tokenBudget(request, this.modelName),
         messages,
         response_format: {
           type: "json_schema",
@@ -143,7 +154,7 @@ export class OpenAiCompatProvider implements LlmProvider {
         {
           model: this.modelName,
           temperature: 0,
-          max_tokens: tokenBudget(request),
+          max_tokens: tokenBudget(request, this.modelName),
           messages,
           response_format: { type: "json_object" },
         },
@@ -176,11 +187,11 @@ export class WorkersAiRestProvider implements LlmProvider {
     const started = Date.now();
     const url = `https://api.cloudflare.com/client/v4/accounts/${this.accountId}/ai/run/${this.modelName}`;
     const headers = { authorization: `Bearer ${this.apiToken}` };
-    let response = await postJson(url, headers, workersAiBody(request, "json_schema"), request.timeoutMs);
+    let response = await postJson(url, headers, workersAiBody(request, "json_schema", this.modelName), request.timeoutMs);
     if (!response.ok) {
       const detail = await response.text();
       if (response.status === 400 || jsonModeFailed(detail)) {
-        response = await postJson(url, headers, workersAiBody(request, "json_object"), request.timeoutMs);
+        response = await postJson(url, headers, workersAiBody(request, "json_object", this.modelName), request.timeoutMs);
       } else if (response.status === 429) {
         throw new ProviderError("Workers AI rate limited", 429, true);
       } else {
@@ -189,9 +200,10 @@ export class WorkersAiRestProvider implements LlmProvider {
     }
     if (response.status === 429) throw new ProviderError("Workers AI rate limited", 429, true);
     if (!response.ok) throw new ProviderError(`Workers AI HTTP ${response.status}`, response.status, response.status >= 500);
-    const text = workersAiText(await response.json());
+    const payload = await response.json();
+    const text = workersAiText(payload);
     if (!text) throw new ProviderError("Workers AI returned an empty completion", 502, true);
-    return { text, providerId: this.id, modelName: this.modelName, latencyMs: Date.now() - started };
+    return { text, providerId: this.id, modelName: this.modelName, latencyMs: Date.now() - started, neurons: workersAiNeurons(payload) };
   }
 }
 
@@ -214,15 +226,15 @@ export class WorkersAiBindingProvider implements LlmProvider {
     try {
       let result: unknown;
       try {
-        result = await withTimeout(this.ai.run(this.modelName, workersAiBody(request, "json_schema")), request.timeoutMs);
+        result = await withTimeout(this.ai.run(this.modelName, workersAiBody(request, "json_schema", this.modelName)), request.timeoutMs);
       } catch (error) {
         const message = error instanceof Error ? error.message : "Workers AI call failed";
         if (!jsonModeFailed(message)) throw error;
-        result = await withTimeout(this.ai.run(this.modelName, workersAiBody(request, "json_object")), request.timeoutMs);
+        result = await withTimeout(this.ai.run(this.modelName, workersAiBody(request, "json_object", this.modelName)), request.timeoutMs);
       }
       const text = workersAiText(result);
       if (!text) throw new ProviderError("Workers AI returned an empty completion", 502, true);
-      return { text, providerId: this.id, modelName: this.modelName, latencyMs: Date.now() - started };
+      return { text, providerId: this.id, modelName: this.modelName, latencyMs: Date.now() - started, neurons: workersAiNeurons(result) };
     } catch (error) {
       const message = error instanceof Error ? error.message : "Workers AI call failed";
       const retryable = /429|rate|timeout|temporar/i.test(message);

@@ -4,7 +4,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { createFallbackProvider, createProvider } from "../core/provider-factory";
 import { RateLimiter } from "../core/guardrails";
-import { DAILY_RUN_LIMIT, newSessionId, parseDecisionBody, parseRunBody, readSessionId, sessionCookie } from "../core/request";
+import { DAILY_NEURON_LIMIT, DAILY_RUN_LIMIT, newSessionId, parseDecisionBody, parseRunBody, readSessionId, sessionCookie } from "../core/request";
 import { Orchestrator, createRun } from "../core/orchestrator";
 import { SAMPLE_RFQS } from "../core/samples";
 import { STANDARDS_NOTE } from "../core/standards";
@@ -18,14 +18,12 @@ const publicDir = path.join(root, "public");
 const port = Number(process.env.PORT ?? 8787);
 const store = new FileRunStore(process.env.CABLEDESK_DATA_DIR ?? path.join(root, "data"));
 const limiter = new RateLimiter(30, 10 * 60 * 1000);
-let daily = { day: "", count: 0 };
+let daily = { day: "", count: 0, neurons: 0 };
 
-function takeDailySlot(): boolean {
+function hasDailyBudget(): boolean {
   const day = new Date().toISOString().slice(0, 10);
-  if (daily.day !== day) daily = { day, count: 0 };
-  if (daily.count >= DAILY_RUN_LIMIT) return false;
-  daily.count += 1;
-  return true;
+  if (daily.day !== day) daily = { day, count: 0, neurons: 0 };
+  return daily.count < DAILY_RUN_LIMIT && daily.neurons < DAILY_NEURON_LIMIT;
 }
 
 function sessionFrom(req: IncomingMessage, res: ServerResponse): string {
@@ -100,6 +98,7 @@ async function startRun(text: string, faults: DemoFaults, sessionId: string, deg
     },
   });
   void orchestrator.execute(state).then(async (done) => {
+    if (!done.degraded) daily.neurons += done.neuronsUsed;
     await store.save(done);
     notify(done);
   });
@@ -139,7 +138,8 @@ const server = createServer(async (req, res) => {
       } catch (error) {
         return send(res, 400, { error: error instanceof Error ? error.message : "Invalid request body." });
       }
-      const degraded = !takeDailySlot();
+      const degraded = !hasDailyBudget();
+      if (!degraded) daily.count += 1;
       const state = await startRun(parsed.text, parsed.faults, sessionId, degraded);
       return send(res, 202, { id: state.id, status: state.status, degraded });
     }

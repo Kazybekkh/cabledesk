@@ -3,6 +3,7 @@ import evalResults from "../../eval/results.json";
 import { SAMPLE_RFQS } from "../core/samples";
 import { STANDARDS_NOTE } from "../core/standards";
 import {
+  DAILY_NEURON_LIMIT,
   DAILY_RUN_LIMIT,
   RUN_TTL_MS,
   newSessionId,
@@ -39,9 +40,15 @@ export class DeskIndex extends DurableObject<Env> {
       );
       CREATE TABLE IF NOT EXISTS budget (
         day TEXT PRIMARY KEY,
-        count INTEGER NOT NULL
+        count INTEGER NOT NULL,
+        neurons INTEGER NOT NULL DEFAULT 0
       );
     `);
+    try {
+      this.ctx.storage.sql.exec("ALTER TABLE budget ADD COLUMN neurons INTEGER NOT NULL DEFAULT 0");
+    } catch {
+      // The column already exists on a fresh table.
+    }
   }
 
   async fetch(request: Request): Promise<Response> {
@@ -102,7 +109,7 @@ export class DeskIndex extends DurableObject<Env> {
       } catch (error) {
         return respond({ error: error instanceof Error ? error.message : "Invalid request body." }, 400);
       }
-      const degraded = !this.takeDailySlot();
+      const degraded = !this.hasNeuronBudget();
       const id = `run_${crypto.randomUUID()}`;
       const stub = this.env.RUNS.getByName(id);
       const created = await stub.start(id, parsed.text, parsed.faults, session.id, degraded);
@@ -218,13 +225,23 @@ export class DeskIndex extends DurableObject<Env> {
     return true;
   }
 
-  private takeDailySlot(): boolean {
+  async addNeurons(neurons: number): Promise<void> {
+    if (neurons <= 0) return;
     const day = new Date().toISOString().slice(0, 10);
-    const row = this.ctx.storage.sql.exec<{ count: number }>("SELECT count FROM budget WHERE day = ?", day).toArray()[0];
-    const count = row?.count ?? 0;
-    if (count >= DAILY_RUN_LIMIT) return false;
-    this.ctx.storage.sql.exec("INSERT OR REPLACE INTO budget (day, count) VALUES (?, ?)", day, count + 1);
-    return true;
+    const row = this.ctx.storage.sql.exec<{ count: number; neurons: number }>("SELECT count, neurons FROM budget WHERE day = ?", day).toArray()[0];
+    this.ctx.storage.sql.exec(
+      "INSERT OR REPLACE INTO budget (day, count, neurons) VALUES (?, ?, ?)",
+      day,
+      (row?.count ?? 0) + 1,
+      (row?.neurons ?? 0) + neurons,
+    );
+  }
+
+  private hasNeuronBudget(): boolean {
+    const day = new Date().toISOString().slice(0, 10);
+    const row = this.ctx.storage.sql.exec<{ count: number; neurons: number }>("SELECT count, neurons FROM budget WHERE day = ?", day).toArray()[0];
+    if ((row?.count ?? 0) >= DAILY_RUN_LIMIT) return false;
+    return (row?.neurons ?? 0) < DAILY_NEURON_LIMIT;
   }
 
   private expire(): void {

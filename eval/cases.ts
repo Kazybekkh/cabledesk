@@ -15,6 +15,7 @@ export interface EvalCase {
     loadKw?: number | null;
     lineCount?: number;
     sizeMm2?: number;
+    expectedSizeMm2?: number;
   };
   expect: {
     status?: string[];
@@ -63,4 +64,10 @@ export const EVAL_CASES: EvalCase[] = [
   { id: "lszh-tray", kind: "quote", text: "Need 33 m of 4 core 2.5 mm2 copper LSZH on tray, 400 V three phase, 12 A, ambient 30 C. Customer: North Pier Fabrication. Ref NP-333.", labels: { cores: 4, lengthM: 33, loadA: 12 }, expect: { status: ["approved", "awaiting_approval"], auditPass: true } },
   { id: "high-current-short", kind: "quote", text: "Quote 20 m of 4 core 50 mm2 copper XLPE armoured, 400 V three phase, 120 A, tray, ambient 30 C. Customer: Bramble Dock Civils. Ref BDC-120.", labels: { cores: 4, lengthM: 20, loadA: 120 }, expect: { status: ["approved", "awaiting_approval"], auditPass: true, minSizeMm2: 50 } },
   { id: "fault-tamper-motor", kind: "fault", text: "Need a price for 4 core armoured copper XLPE feeder to a 15 kW motor, 400 V three phase, power factor 0.86, run length 65 metres. Cable tray, ambient 35 C. Voltage drop must stay under 4 percent. Customer: Ellis Quay Pumps. Project EQ-19.", faults: { tamperTotalOnce: true }, expect: { status: ["approved", "awaiting_approval"], corrected: true, auditPass: true } },
+  { id: "messy-spelled", kind: "quote", text: "Hi, Maya Chen at North Pier Fabrication here. Please quote forty metres of three-core two point five square millimetre copper PVC for a two hundred and thirty volt single phase lighting circuit. Load is sixteen amps. Clipped, ambient thirty. Ref NP-441.", labels: { cores: 3, lengthM: 40, loadA: 16, lineCount: 1 }, expect: { status: ["approved", "awaiting_approval"], auditPass: true } },
+  { id: "messy-km", kind: "quote", text: "Need a price for 0.5 km of 4x16 copper XLPE SWA, 400 V three phase, 45 A, tray, ambient 30 C. Customer: Bramble Dock Civils. Ref BDC-50.", labels: { cores: 4, lengthM: 500, loadA: 45, lineCount: 1 }, expect: { status: ["approved", "awaiting_approval"], auditPass: true } },
+  { id: "messy-feet", kind: "quote", text: "Quote one hundred and thirty feet of 3 core 4 mm2 copper PVC, 230 V single phase, 18 A, clipped, ambient 30 C. Customer: North Pier Fabrication.", labels: { cores: 3, lengthM: 39.6, loadA: 18, lineCount: 1 }, expect: { status: ["approved", "awaiting_approval", "failed"], auditPass: true } },
+  { id: "messy-typo", kind: "quote", text: "Pls quote 55 m of 3 core 10 mm2 coper XLPE armord in duct, 400 V three phase, 36 A, amb 30 C. Customer: Hale Cold Store. Ref HCS-12.", labels: { cores: 3, lengthM: 55, loadA: 36, lineCount: 1 }, expect: { status: ["approved", "awaiting_approval"], auditPass: true } },
+  { id: "messy-reordered", kind: "quote", text: "Ambient 30 C, clipped. Sixteen amps on a 230 V single phase lighting circuit. Copper PVC, 2.5 mm2, three cores, length 40 m. Customer: North Pier Fabrication. Ref NP-441.", labels: { cores: 3, lengthM: 40, loadA: 16, lineCount: 1 }, expect: { status: ["approved", "awaiting_approval"], auditPass: true } },
+  { id: "messy-4x16", kind: "quote", text: "Can you price 80 m of 4x16 aluminium XLPE, 400 V 3 phase, seventy amps, on tray, ambient 30 C, volt drop 5 percent? Customer: Ellis Quay Pumps.", labels: { cores: 4, lengthM: 80, loadA: 70, lineCount: 1 }, expect: { status: ["approved", "awaiting_approval"], auditPass: true } },
 ];

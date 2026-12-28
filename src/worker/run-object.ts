@@ -67,6 +67,7 @@ export class RunObject extends DurableObject<Env> {
     const done = await orchestrator.execute(state);
     await this.write(done);
     await this.env.DESK.getByName("desk").remember(this.summary(done));
+    if (!done.degraded) await this.env.DESK.getByName("desk").addNeurons(done.neuronsUsed);
   }
 
   async fetch(request: Request): Promise<Response> {

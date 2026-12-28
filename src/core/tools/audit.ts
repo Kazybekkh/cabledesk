@@ -12,6 +12,7 @@ import {
   TRAY_FACTOR,
   ambientFactor,
 } from "../standards";
+import { groundedCores, groundedLengthM, groundedPlain } from "../grounding";
 import type { AuditResult, CostingResult, EngineeringLine, IntakeResult, ScheduleResult } from "../types";
 
 function money(value: number): number {
@@ -142,35 +143,35 @@ export function auditQuote(input: {
       });
     }
     const source = input.intake.lines[line.lineIndex];
-    if (source?.lengthM != null && !textHasNumber(input.sourceText, source.lengthM)) {
+    if (source?.lengthM != null && !groundedLengthM(input.sourceText, source.lengthM) && !textHasNumber(input.sourceText, source.lengthM)) {
       findings.push({
         id: `source-length-${line.lineIndex}`,
         severity: "fail",
-        message: `Extracted length ${source.lengthM} m does not appear in the source RFQ.`,
+        message: `Extracted length ${source.lengthM} m is not grounded in the source RFQ.`,
         sendBackTo: "intake",
       });
     }
-    if (source?.cores != null && !textHasNumber(input.sourceText, source.cores)) {
+    if (source?.cores != null && !groundedCores(input.sourceText, source.cores) && !textHasNumber(input.sourceText, source.cores)) {
       findings.push({
         id: `source-cores-${line.lineIndex}`,
         severity: "fail",
-        message: `Extracted core count ${source.cores} does not appear in the source RFQ.`,
+        message: `Extracted core count ${source.cores} is not grounded in the source RFQ.`,
         sendBackTo: "intake",
       });
     }
-    if (source?.loadA != null && !textHasNumber(input.sourceText, source.loadA)) {
+    if (source?.loadA != null && !groundedPlain(input.sourceText, source.loadA) && !textHasNumber(input.sourceText, source.loadA)) {
       findings.push({
         id: `source-load-${line.lineIndex}`,
         severity: "fail",
-        message: `Extracted current ${source.loadA} A does not appear in the source RFQ.`,
+        message: `Extracted current ${source.loadA} A is not grounded in the source RFQ.`,
         sendBackTo: "intake",
       });
     }
-    if (source?.loadKw != null && source.loadA == null && !textHasNumber(input.sourceText, source.loadKw)) {
+    if (source?.loadKw != null && source.loadA == null && !groundedPlain(input.sourceText, source.loadKw) && !textHasNumber(input.sourceText, source.loadKw)) {
       findings.push({
         id: `source-kw-${line.lineIndex}`,
         severity: "fail",
-        message: `Extracted power ${source.loadKw} kW does not appear in the source RFQ.`,
+        message: `Extracted power ${source.loadKw} kW is not grounded in the source RFQ.`,
         sendBackTo: "intake",
       });
     }

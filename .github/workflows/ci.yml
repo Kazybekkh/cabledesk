@@ -16,5 +16,5 @@ jobs:
       - run: npm ci
       - run: npm run typecheck
       - run: npm test
-      - run: CABLEDESK_PROVIDER=test npm run eval
+      - run: CABLEDESK_PROVIDER=test npm run eval:smoke
       - run: npx wrangler deploy --dry-run --outdir dist

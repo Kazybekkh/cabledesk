@@ -132,7 +132,7 @@ Do not deploy from this prototype unless you intend to. The steps below use free
 6. Deploy only when you choose to: `npx wrangler deploy`.
 7. Open the `workers.dev` URL printed by Wrangler.
 
-Workers AI free allocation is 10,000 Neurons per day. The configured primary model is `@cf/meta/llama-3.3-70b-instruct-fp8-fast`, because the current JSON Mode documentation lists that model as schema-capable. The fallback is `@cf/openai/gpt-oss-20b`. Current model pages list both models and both expose `response_format`. The JSON Mode supported-model list does not yet name gpt-oss-20b, so the Worker retries with `json_object` if schema mode fails. `@cf/meta/llama-3.1-8b-instruct` and `@cf/meta/llama-3.2-3b-instruct` are documented as deprecated or removed. The public demo also caps model-backed runs at 40 per UTC day and falls back to the deterministic path after that. Some frontier models require a paid plan and are not used here.
+Workers AI free allocation is 10,000 Neurons per day. The configured primary model is `@cf/meta/llama-3.3-70b-instruct-fp8-fast`, because the current JSON Mode documentation lists that model as schema-capable. The fallback is `@cf/openai/gpt-oss-20b`. Current model pages list both models and both expose `response_format`. The JSON Mode supported-model list does not yet name gpt-oss-20b, so the Worker retries with `json_object` if schema mode fails. `@cf/meta/llama-3.1-8b-instruct` and `@cf/meta/llama-3.2-3b-instruct` are documented as deprecated or removed. The public demo tracks `usage.neurons` when Workers AI reports it and stops model-backed runs after 7,000 neurons in a UTC day, well under the free allocation. A 40-run daily cap remains as a second limit. After either limit, the desk falls back to the deterministic path. Some frontier models require a paid plan and are not used here.
 
 No D1 database is required. Durable Object SQLite holds run state. Free-plan Durable Object storage is limited, so this desk keeps traces compact.
 
@@ -154,18 +154,22 @@ No D1 database is required. Durable Object SQLite holds run state. Free-plan Dur
 ## Evaluation
 
 ```bash
+CABLEDESK_PROVIDER=test npm run eval:smoke
 CABLEDESK_PROVIDER=test npm run eval
 CABLEDESK_PROVIDER=llama npm run eval
+CABLEDESK_EVAL_URL=https://your-worker.example npm run eval
 ```
 
-The harness writes measured results to `eval/results-test.json` or `eval/results.json`. The Reliability view reads `eval/results.json`. Report only the provider that actually produced a given result file.
+CI runs only the deterministic smoke test. The scored benchmark includes messy RFQs and does not have to pass every case. The harness reports raw model field accuracy, regex-only baseline accuracy, and final system field accuracy side by side. Sizing accuracy requires the independently expected size, not any larger size. The Reliability view reads `eval/results.json`. Report only the provider that actually produced a given result file.
 
-Measured on this repository after the intake reconcile fix:
+The language model is the primary extractor. The regex parser may fill a gap or record a disagreement. It does not silently overwrite a grounded model value.
 
-- Deterministic test provider `cabledesk-fixture-v1`: 32/32 cases passed, field accuracy 100%, sizing accuracy 100%, fallback rate 3.125%. This provider is not a language model. See `eval/results-test.json`.
-- Local llama.cpp with Qwen2.5-1.5B-Instruct: 32/32 cases passed, median latency 26172 ms, field accuracy 100%, sizing accuracy 100%, fallback rate 0%, 5/5 fault cases recovered or corrected. See `eval/results.json`.
+Measured on this repository:
 
-Workers AI was not called for these measurements because this prototype was not deployed.
+- Deterministic test provider `cabledesk-fixture-v1`: 33/38 cases passed. Raw field accuracy 90.1%, regex baseline 90.1%, final field accuracy 90.1%, sizing accuracy 75%. This provider is the regex extractor, not a language model. See `eval/results-test.json`.
+- Local llama.cpp with Qwen2.5-1.5B-Instruct: 35/38 cases passed, median latency 20559 ms. Raw LLM field accuracy 88.1%, regex baseline 90.1%, final field accuracy 98.0%, sizing accuracy 87.5%, fallback rate 0%, 5/5 fault cases recovered or corrected. The misses were `long-run`, `messy-km`, and `messy-feet`. See `eval/results.json`.
+
+Workers AI was not called for these measurements because this prototype was not deployed. After a deployment, `CABLEDESK_EVAL_URL` can score that Worker.
 
 ## Credits
 

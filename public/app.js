@@ -170,7 +170,9 @@ async function loadEval() {
       ["Pass rate", `${Math.round(result.passRate * 100)}%`],
       ["Median latency", `${result.medianLatencyMs} ms`],
       ["Recovered faults", `${result.recoveredFaults}/${result.faultCases}`],
-      ["Field accuracy", result.fieldAccuracy == null ? "n/a" : `${Math.round(result.fieldAccuracy * 100)}%`],
+      ["Final field accuracy", result.fieldAccuracy == null ? "n/a" : `${Math.round(result.fieldAccuracy * 100)}%`],
+      ["Raw LLM field accuracy", result.rawLlmFieldAccuracy == null ? "n/a" : `${Math.round(result.rawLlmFieldAccuracy * 100)}%`],
+      ["Regex baseline accuracy", result.regexFieldAccuracy == null ? "n/a" : `${Math.round(result.regexFieldAccuracy * 100)}%`],
       ["Sizing accuracy", result.sizingAccuracy == null ? "n/a" : `${Math.round(result.sizingAccuracy * 100)}%`],
       ["Fallback used", result.fallbackRate == null ? "n/a" : `${Math.round(result.fallbackRate * 100)}%`],
     ].map(([label, value]) => `<div class="metric"><span>${label}</span><strong>${value}</strong></div>`).join("");

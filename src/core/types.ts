@@ -222,6 +222,9 @@ export interface RunState {
   sessionId: string;
   degraded: boolean;
   usedFallback: boolean;
+  rawIntake: IntakeResult | null;
+  disagreements: Array<{ lineIndex: number; field: string; modelValue: string | number | boolean | null; parserValue: string | number | boolean | null }>;
+  neuronsUsed: number;
   plan: PlanResult | null;
   critic: CriticResult | null;
   candidates: DesignCandidate[];
@@ -283,6 +286,7 @@ export interface ModelResponse {
   providerId: string;
   modelName: string;
   latencyMs: number;
+  neurons?: number;
 }
 
 export interface LlmProvider {

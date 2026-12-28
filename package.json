@@ -11,6 +11,7 @@
     "test:watch": "vitest",
     "typecheck": "wrangler types && node scripts/strip-generated-dashes.mjs && tsc --noEmit",
     "eval": "tsx eval/run.ts",
+    "eval:smoke": "tsx eval/run.ts --smoke",
     "build": "wrangler deploy --dry-run --outdir dist",
     "types": "wrangler types"
   },

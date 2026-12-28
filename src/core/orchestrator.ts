@@ -54,12 +54,7 @@ export interface OrchestratorOptions {
   onUpdate?: (state: RunState) => Promise<void> | void;
 }
 
-const INTAKE_SYSTEM = `You extract cable RFQ fields for Harbour & Vale Cable Works.
-Return JSON only. Use null, never 0, when a value is not stated.
-Do not invent length, cores, load, price, ampacity, or voltage drop.
-"3 core 2.5 mm2" means cores 3 and crossSectionMm2 2.5.
-If the text has several cable lines, return one object per line.
-Example: {"customerName":null,"projectRef":null,"notes":null,"ambiguities":[],"injectionSuspected":false,"lines":[{"description":"lighting","cores":3,"crossSectionMm2":2.5,"lengthM":40,"voltageV":230,"phases":1,"loadKw":null,"loadA":16,"powerFactor":null,"conductor":"copper","insulation":"PVC","armoured":null,"installation":"clipped","ambientC":30,"maxVoltDropPct":null}]}`;
+const INTAKE_SYSTEM = `Extract cable RFQ fields as JSON. Use null, not 0, when unstated. Do not invent length, cores, load, or size. Convert km to metres and feet to metres. "three-core" means cores 3. "4x16" means cores 4 and 16 mm2. One object per cable line.`;
 
 function todayUtc(now: number): string {
   return new Date(now).toISOString().slice(0, 10);
@@ -87,6 +82,9 @@ export function createRun(input: {
     sessionId: input.sessionId ?? "local",
     degraded: Boolean(input.degraded),
     usedFallback: false,
+    rawIntake: null,
+    disagreements: [],
+    neuronsUsed: 0,
     plan: null,
     critic: null,
     candidates: [],
@@ -274,11 +272,13 @@ export class Orchestrator {
         const parsed = parse(extractJsonObject(response.text));
         state.circuit.failures = 0;
         state.modelName = response.modelName;
+        if (response.neurons) state.neuronsUsed += response.neurons;
         await this.record(state, "model", agent, `${agent} returned structured output`, "ok", {
           attempt,
           providerId: response.providerId,
           modelName: response.modelName,
           latencyMs: response.latencyMs,
+          neurons: response.neurons ?? null,
           testProvider: this.provider.isTestProvider,
         }, this.now() - started);
         return parsed;
@@ -377,16 +377,26 @@ export class Orchestrator {
         ],
         (value) => intakeSchema.parse(normalizeIntake(value)),
       );
-      state.intake = reconcileIntake(state.rfqText, parsed);
+      state.rawIntake = parsed;
+      const reconciled = reconcileIntake(state.rfqText, parsed);
+      state.intake = reconciled.intake;
+      state.disagreements = reconciled.disagreements;
+      if (reconciled.disagreements.length || reconciled.droppedUngrounded.length || reconciled.filledGaps.length) {
+        await this.record(state, "agent", "intake", "Intake recorded parser checks without overwriting the model", "info", {
+          disagreements: reconciled.disagreements,
+          filledGaps: reconciled.filledGaps,
+          droppedUngrounded: reconciled.droppedUngrounded,
+        });
+      }
     } catch (error) {
       state.usedFallback = true;
       await this.record(state, "fallback", "intake", "Intake used the deterministic extractor", "info", {
         reason: error instanceof Error ? error.message.slice(0, 180) : "model intake failed",
         note: "Fallback extractor is deterministic code, not a language model.",
       });
+      state.rawIntake = null;
       state.intake = extractIntakeDeterministic(state.rfqText);
     }
-    if (state.intake) state.intake = reconcileIntake(state.rfqText, state.intake);
     if (guard.injectionHits.length > 0 && state.intake) state.intake.injectionSuspected = true;
     await this.record(state, "agent", "intake", "Intake extracted the specification", "ok", {
       lines: state.intake?.lines.length ?? 0,
@@ -404,8 +414,8 @@ export class Orchestrator {
         "critic",
         criticJsonSchema as unknown as Record<string, unknown>,
         [
-          { role: "system", content: "Compare the extracted specification with the original RFQ. If a stated length, cores, load, or size was missed or invented, set sendBack true. Return JSON only." },
-          { role: "user", content: JSON.stringify({ rfq: state.rfqText, intake: state.intake }) },
+          { role: "system", content: "Check the extracted spec against the RFQ. If a stated length, cores, load, or size was missed or invented, or a parser disagreement is unresolved, set sendBack true. Return JSON only." },
+          { role: "user", content: JSON.stringify({ rfq: state.rfqText, intake: state.intake, disagreements: state.disagreements }) },
         ],
         (value) => criticSchema.parse(value),
       );
@@ -415,7 +425,13 @@ export class Orchestrator {
     if (state.critic.sendBack) {
       await this.record(state, "agent", "critic", "Critic sent the specification back", "retry", { issues: state.critic.issues });
       await this.intake(state, "Intake is re-extracting after the critic sent the spec back");
-      if (state.intake) state.intake = reconcileIntake(state.rfqText, state.intake);
+    }
+    if (state.disagreements.length > 0 && state.intake) {
+      const unresolved = state.disagreements.filter((item) => ["cores", "lengthM", "loadA", "loadKw", "crossSectionMm2", "lineCount"].includes(item.field));
+      if (unresolved.length > 0) {
+        state.intake.ambiguities = [...new Set([...state.intake.ambiguities, "Model and parser disagreed on a critical field, so the quote needs review."])];
+        await this.record(state, "agent", "critic", "Critic escalated an unresolved parser disagreement", "info", { disagreements: unresolved });
+      }
     }
     await this.record(state, "agent", "critic", "Critic finished the spec check", state.critic.accept ? "ok" : "info", { ...state.critic });
   }
@@ -565,20 +581,21 @@ export class Orchestrator {
         "commercial",
         narrativeJsonSchema as unknown as Record<string, unknown>,
         [
-          { role: "system", content: "Write a short commercial note. Use only the supplied total, sizes, and lead time. The total has already been checked by the auditor. Do not invent figures. Mention any prior quote count if provided. Return JSON only." },
+          { role: "system", content: "Write a short customer-facing quote note. Use only the supplied total, sizes, and lead time. Do not mention prior quotes, parsers, or internal checks. Return JSON only." },
           { role: "user", content: JSON.stringify({
             totalGbp: state.costing.totalGbp,
             leadTimeDays: state.schedule.leadTimeDays,
-            priorQuotes: state.memory?.priorQuotes.length ?? 0,
             lines: state.engineering.map((line) => ({ size: line.selectedCrossSectionMm2, lengthM: line.lengthM, sku: line.sku })),
           }) },
         ],
         (value) => narrativeSchema.parse(value),
       );
-      const mentionsTotal = written.narrative.includes(String(state.costing.totalGbp));
-      state.commercialNote = mentionsTotal ? written.narrative : null;
-      if (!mentionsTotal) {
-        await this.record(state, "fallback", "commercial", "Commercial note omitted the checked total", "info", {});
+      const totalText = state.costing.totalGbp.toFixed(2);
+      const mentionsTotal = written.narrative.includes(String(state.costing.totalGbp)) || written.narrative.includes(totalText);
+      const mentionsMemory = /prior quote|earlier quote|returning customer/i.test(written.narrative);
+      state.commercialNote = mentionsTotal && !mentionsMemory ? written.narrative : null;
+      if (!state.commercialNote) {
+        await this.record(state, "fallback", "commercial", "Commercial note was not suitable for the customer", "info", {});
       }
     } catch {
       await this.record(state, "fallback", "commercial", "Commercial agent used the deterministic note", "info", {});
@@ -653,7 +670,7 @@ export class Orchestrator {
     const reasons = this.approvalReasons(state);
     state.approval.required = reasons.length > 0;
     const narrative = state.commercialNote
-      ?? "Harbour & Vale Cable Works prepared this quote from deterministic engineering, costing, and scheduling tools. A human should review any flagged items before release.";
+      ?? `Harbour & Vale Cable Works is pleased to quote this cable. The total is ${state.costing?.totalGbp ?? "to be confirmed"} GBP, with a lead time of ${state.schedule?.leadTimeDays ?? "to be confirmed"} days.`;
 
     if (state.engineering && state.costing && state.schedule && state.audit && state.intake) {
       const quote: Quote = {
